@@ -1,0 +1,20 @@
+{
+  "name": "civiclens-facebook-collector",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "collect": "node src/cli.ts",
+    "test": "node --test tests/collector.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "playwright": "1.66.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "7.0.2"
+  }
+}

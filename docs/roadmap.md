@@ -9,4 +9,4 @@
 
 Use the [open requirements](requirements.md#open-decisions-for-approval) and [decision log](decisions/README.md) to track blockers before assigning implementation.
 
-The proposed [standalone Facebook collector proof of concept](../components/facebook-collector/proof-of-concept-plan.md) can proceed after its own specification approval. Its offline fixture checks are separate from authorization for live testing.
+The [standalone Facebook collector proof of concept](../components/facebook-collector/proof-of-concept-plan.md) is approved for offline work. Fixture results are separate from authorization and compatibility evidence for live testing.

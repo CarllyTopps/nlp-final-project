@@ -1,8 +1,8 @@
 # Facebook collector proof-of-concept implementation plan
 
-**Status: Proposed for approval.** Scope is the collector only. See the [technical specification](specification.md) for alternatives, data semantics, and limits. No implementation or live collection is authorized by this plan alone.
+**Status: Offline phase approved.** Scope is the collector only. See the [technical specification](specification.md) for alternatives, data semantics, and limits. Live collection still needs separate authorization.
 
-**Goal:** Use a local runner to produce validated JSON from one supported post, with evidence from deterministic fixtures and a separately authorized live smoke test.
+**Goal:** Use a local runner to produce validated JSON for two synthetic post layouts through the same adapter boundary. Reserve the separately authorized live smoke test as a later checkpoint.
 
 **Architecture:** Browser-compatible extractor and result builder, plus a thin Playwright runner. **Proposed stack:** TypeScript, Node.js, and Playwright Chromium. Exact tool versions are chosen after approval.
 
@@ -32,6 +32,6 @@ The suggested module paths are for review. Keep the browser runner and fixture h
 
 Keep local fixtures deterministic and use one agreed desktop Chromium configuration first. A fixture pass is not evidence that the current Facebook layout still works. An authorized smoke run verifies the stated layout, locale, and browser at the time of testing. Wider compatibility needs separate evidence.
 
-## Approval gate
+## Live approval gate
 
-Confirm the proposed stack, initial URL/layout and locale, JSON semantics, budgets, and the permitted live target and interactions listed in the [technical specification](specification.md#open-approvals). Once the offline scope is approved, work can start on fixtures and the local runner while live permission is pending. The NLP engine and Chrome extension interface remain outside this plan.
+The first offline fixtures cover regular and photo shapes, both reply modes, separate top-level and reply coverage, and configurable budgets. Video and Reels are recognized URL families pending adapters. An offline run may only serve synthetic content. Show that increasing the test record cap above 100 works without a core rewrite. Confirm the permitted live target and interactions in the [technical specification](specification.md#open-live-decisions) before adding the live runner. The NLP engine and Chrome extension interface remain outside this plan.

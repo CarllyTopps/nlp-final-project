@@ -1,0 +1,102 @@
+export type Surface = 'regular' | 'photo' | 'video' | 'reel';
+export type CommentKind = 'top_level' | 'reply';
+export type CoverageState = 'complete' | 'incomplete' | 'unknown' | 'excluded';
+
+export interface PostTarget {
+  url: string;
+  id: string;
+  surface: Surface;
+}
+
+export interface CollectionOptions {
+  includeReplies: boolean;
+  observationMs: number;
+  maxActions: number;
+  maxRecords: number;
+}
+
+export const offlineDefaults: CollectionOptions = {
+  includeReplies: false,
+  observationMs: 15_000,
+  maxActions: 5,
+  maxRecords: 100,
+};
+
+export interface ObservedComment {
+  sourceId: string;
+  parentId: string | null;
+  kind: CommentKind;
+  text: string;
+}
+
+export interface Snapshot {
+  state: 'recognized' | 'unrecognized_layout' | 'post_mismatch' | 'access_denied';
+  records: ObservedComment[];
+  skipped: Record<CommentKind, number>;
+  top: CoverageState;
+  replies: CoverageState;
+  canLoad: boolean;
+}
+
+export interface Issue {
+  code: string;
+  message: string;
+}
+
+export interface CommentRecord {
+  commentRef: string;
+  parentRef: string | null;
+  kind: CommentKind;
+  text: string;
+}
+
+export interface CollectionResult {
+  schemaVersion: 1;
+  postRef: string | null;
+  surface: Surface | null;
+  scope: { includeReplies: boolean };
+  status: 'complete' | 'partial' | 'failed';
+  comments: CommentRecord[];
+  coverage: {
+    collected: number;
+    reportedEligibleTotal: number | null;
+    duplicatesSuppressed: number;
+    skippedCandidates: number;
+    topLevel: { state: CoverageState; collected: number };
+    replies: { state: CoverageState; collected: number };
+  };
+  issues: Issue[];
+}
+
+export function parsePostUrl(input: string): PostTarget | null {
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || !['facebook.com', 'www.facebook.com'].includes(url.hostname)
+      || url.port || url.username || url.password) return null;
+
+  const path = url.pathname.replace(/\/$/, '');
+  const patterns: Array<[Surface, RegExp]> = [
+    ['regular', /^\/[\w.]+\/posts\/(\d+|pfbid[\da-zA-Z]+)$/],
+    ['video', /^\/[\w.]+\/videos\/(\d+)$/],
+    ['reel', /^\/reel\/(\d+)$/],
+  ];
+  for (const [surface, pattern] of patterns) {
+    const match = path.match(pattern);
+    if (match) return { surface, id: match[1], url: `https://www.facebook.com${path}` };
+  }
+  const queryForms: Array<[Surface, string, string]> = [
+    ['photo', '/photo', 'fbid'],
+    ['video', '/watch', 'v'],
+  ];
+  for (const [surface, route, param] of queryForms) {
+    const ids = url.searchParams.getAll(param);
+    if (path === route && ids.length === 1 && /^\d+$/.test(ids[0])) {
+      return { surface, id: ids[0], url: `https://www.facebook.com${route}/?${param}=${ids[0]}` };
+    }
+  }
+  return null;
+}

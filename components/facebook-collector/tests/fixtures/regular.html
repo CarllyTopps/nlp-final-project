@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<main aria-label="Synthetic regular post" data-post="101">
+  <p>Caption, never a comment.</p>
+  <section aria-label="Synthetic comment thread" data-top="pending" data-replies="pending">
+    <article data-record="a"><div data-body>Pakiayos po ang daan.<br>Salamat 🚧</div>
+      <article data-record="r" data-parent="a"><div data-body>Agree po!</div></article>
+    </article>
+    <article data-record="b"><div data-body>Pakiayos po ang daan.<br>Salamat 🚧</div></article>
+    <article data-record="a"><div data-body>Pakiayos po ang daan.<br>Salamat 🚧</div></article>
+    <button type="button" data-more>Load synthetic batch</button>
+  </section>
+</main>
+<script>
+  const thread = document.querySelector('section');
+  const button = document.querySelector('button');
+  button.addEventListener('click', () => {
+    button.remove();
+    setTimeout(() => {
+      const next = document.createElement('article');
+      next.dataset.record = 'c';
+      next.innerHTML = '<div data-body>New arrival.</div>';
+      thread.append(next);
+      thread.dataset.top = 'complete';
+      thread.dataset.replies = 'complete';
+    }, 75);
+  });
+</script>

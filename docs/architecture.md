@@ -38,4 +38,4 @@ The collector owns source cleanup and validation. The engine owns linguistic nor
 | Research | Keep reproducible protocols in [experiments](../experiments/README.md). Keep reusable modeling behavior in the engine. |
 | Infrastructure | Add configuration once the deployment target, pipeline needs, and operators are known. |
 
-See [decision records](decisions/README.md) for alternatives and status.
+See the [CivicLens specification](requirements.md) for the proposed side panel, single-post pilot scope, and product behavior. See [decision records](decisions/README.md) for runtime alternatives and status.

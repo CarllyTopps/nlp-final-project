@@ -2,7 +2,7 @@
 
 | Document | When to read it |
 | --- | --- |
-| [Requirements and initial specification](requirements.md) | Check confirmed scope, proposed user flow, and unresolved product decisions |
+| [CivicLens product specification](requirements.md) | Review confirmed scope, proposed MVP and acceptance checks, future features, and open decisions |
 | [Architecture](architecture.md) | Find component boundaries, dependency direction, and possible supporting services |
 | [Shared contracts](../contracts/README.md) | Review proposed data exchanged between components |
 | [Roadmap](roadmap.md) | Find approval gates, sequencing, and checkpoints |

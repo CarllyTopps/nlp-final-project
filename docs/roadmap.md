@@ -1,8 +1,8 @@
 # Development roadmap
 
-**Status: Proposed sequence.** The foundation provides the documents and directories for review. Dates and owners are open.
+**Status: Proposed sequence.** The project is in product specification review. Dates and owners are open.
 
-1. **Approve the specifications.** Review product scope, annotation and evaluation protocol, Facebook access, shared contracts, and the demo environment.
+1. **Approve the specifications.** Review the [CivicLens MVP and acceptance checks](requirements.md#proposed-mvp-acceptance-checks). Resolve the pilot access path, privacy ownership and data flow, shared contracts, research evaluation, and demo environment before assigning implementation.
 2. **Prove the components independently.** Evaluate the classifier and topic approach on approved data. Verify the collector against fixtures and an authorized post. Build the extension against synthetic analysis responses. These tracks can proceed in parallel once their respective specifications are approved.
 3. **Integrate one post from start to finish.** Confirm that collection errors and partial results are visible, and that the displayed counts reconcile with the analyzed batch.
 4. **Validate deployment and research results.** Reproduce the documented evaluation, check the extension in the demo environment, and approve handling of credentials, comments, and artifacts.

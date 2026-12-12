@@ -1,8 +1,8 @@
-# NLP Final Project
+# CivicLens — Citizen Feedback Intelligence
 
 Course project for natural language processing.
 
-The project studies actionable suggestions and requests in Filipino-English government social media comments. The product goal is a Chrome extension that lets users initiate analysis of a Facebook post and review classifications, topics, and statistics.
+The project studies actionable suggestions and requests in Filipino-English government social media comments. CivicLens is a proposed Chrome extension that helps Philippine government personnel find actionable feedback and explore topics in authorized Facebook comments.
 
 ## Repository map
 
@@ -16,4 +16,4 @@ The project studies actionable suggestions and requests in Filipino-English gove
 | [tests](tests/README.md) | Cross-component checks and synthetic fixtures |
 | [docs](docs/README.md) | Requirements, architecture, decisions, and roadmap |
 
-The repository is in the foundation phase. Read the [contributor instructions](AGENTS.md), [requirements](docs/requirements.md), and [architecture](docs/architecture.md) before starting a component. The existing [dataset repository](https://github.com/edisonmalasan/nlp-data) provides the labeled research data and its provenance.
+The repository is in the product specification phase. Start with the [CivicLens product specification](docs/requirements.md), then review the [contributor instructions](AGENTS.md) and [architecture](docs/architecture.md). Implementation starts after specification approval. The [dataset repository](https://github.com/edisonmalasan/nlp-data) provides the labeled research data and its provenance.

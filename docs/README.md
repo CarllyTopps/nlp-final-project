@@ -6,6 +6,7 @@
 | [Interface specification](interface.md) | Review the compact side panel, responsive behavior, and optional full-page extension view |
 | [Architecture](architecture.md) | Find component boundaries, dependency direction, and possible supporting services |
 | [Shared contracts](../contracts/README.md) | Review proposed data exchanged between components |
+| [Facebook collector specification and plan](../components/facebook-collector/README.md) | Review the browser collector proposal, reference findings, and proof-of-concept acceptance checks |
 | [Roadmap](roadmap.md) | Find approval gates, sequencing, and checkpoints |
 | [Architecture decisions](decisions/README.md) | Review the layout decision and pending runtime choices |
 | [Testing](testing.md) | Plan component, integration, and research verification |

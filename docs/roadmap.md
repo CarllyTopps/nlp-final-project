@@ -8,3 +8,5 @@
 4. **Validate deployment and research results.** Reproduce the documented evaluation, check the extension in the demo environment, and approve handling of credentials, comments, and artifacts.
 
 Use the [open requirements](requirements.md#open-decisions-for-approval) and [decision log](decisions/README.md) to track blockers before assigning implementation.
+
+The proposed [standalone Facebook collector proof of concept](../components/facebook-collector/proof-of-concept-plan.md) can proceed after its own specification approval. Its offline fixture checks are separate from authorization for live testing.

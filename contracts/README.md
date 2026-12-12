@@ -19,3 +19,5 @@
 - Collection failures and prediction failures should be distinguishable at the extension. Error diagnostics must keep credentials and raw responses out of user-facing messages.
 
 Before implementation, agree on identifiers, ordering, duplicates, scope, timeouts, limits, partial success, model and contract versioning, and fields that can be logged. Each producing component should supply a synthetic example and each consuming component should validate it. See the [product behavior](../docs/requirements.md#proposed-analysis-behavior), [testing](../docs/testing.md), and [security](../docs/security.md).
+
+The [collector JSON proposal](../components/facebook-collector/specification.md#json-handoff-proposal) details the draft comment batch and coverage fields. It still requires approval.

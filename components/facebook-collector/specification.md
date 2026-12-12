@@ -1,12 +1,12 @@
 # Browser-based Facebook collector
 
-**Status:** Architecture and stack approved for offline implementation. Live collection, production deployment, and changes to the NLP engine or Chrome interface require separate approval.
+**Status:** The standalone fixture and browser paths are implemented. Each live validation run requires authorized scope. Production deployment and changes to the NLP engine or Chrome interface require separate approval.
 
 ## Scope
 
 Accept one Facebook post URL and produce a versioned JSON result from rendered comments. Eventual scope includes regular, photo, video, and Reel posts, optional replies, and larger batches. Each layout needs independent evidence before it is declared supported. The first live case remains a specifically approved test post with seeded comments. [Meta's automated collection policy](https://about.fb.com/news/2021/04/how-we-combat-scraping/)
 
-The offline proof uses synthetic regular-post and photo layouts to exercise the adapter boundary. Test markers model semantic evidence and completion explicitly. They are not claims about live Facebook markup. Video and Reel URLs can be recognized while their layouts remain unsupported. This phase exercises both reply modes on fixtures. Feed-wide collection, group threads, mobile layouts, media-only text inference, and cross-post deduplication remain out of scope. The Graph API investigation is not repeated.
+The offline proof uses synthetic regular and photo layouts with explicit identity and completion markers. A separate DOM reader shared by the browser path and rendered regression fixtures recognizes candidate shapes for regular, photo, video, and Reel comments. Both reply modes are exercised in synthetic tests. Live compatibility remains pending for every surface. Feed-wide collection, group threads, mobile layouts, media-only text inference, and cross-post deduplication remain out of scope.
 
 ## Reference review
 
@@ -63,6 +63,13 @@ The default analysis scope remains top-level comments. Reply collection is a sep
 
 Offline defaults are 15 seconds of observation, five load actions, and 100 output comments, all configurable independently. The standalone proof keeps one bounded batch in memory. Measure time, memory, and payload size on larger approved runs before choosing production budgets or adding paging. Browser navigation has a separate bound.
 
+## Current browser behavior
+
+- The CLI requires an explicit canonical permalink match before opening a fresh headed Chromium session. The runner checks the active post before reading and before returning records. Detected access restrictions and off-target navigation discard the batch.
+- The DOM reader matches a visible English comment or reply label with a visible comment permalink for the same post. It accepts one unambiguous text body and resolves a reply to its observed parent when the available evidence agrees. The output remains the shared version 1 batch.
+- The browser runner polls for rendered changes during the observation budget. The operator loads more comments or expands text and replies through permitted visible controls. Automated load actions remain available in the synthetic runner only.
+- The current DOM reader cannot verify eligible totals, full coverage, or a genuinely empty thread from live page markup. Recognized results report partial coverage. If no thread can be verified, the run fails with a diagnostic. Locale, account access, post layouts, and deeper reply chains still need live evidence.
+
 ## Open live decisions
 
-Approve the first live Page, permalink shape, locale, operator interaction, and permitted test evidence. Decide the extension's pasted-URL permission and navigation flow separately. The offline runner only serves synthetic HTML locally and never makes a Facebook request.
+Confirm the first live Page, permitted permalink, locale, operator interaction, and what evidence may be retained. Decide the extension's pasted-URL permission and navigation flow separately. The offline runner only serves synthetic HTML locally and never makes a Facebook request.

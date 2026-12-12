@@ -7,7 +7,7 @@ Owns obtaining comments for a supported post, interpreting source responses, pre
 
 Test extraction and validation with synthetic source responses before any approved live integration. Model-specific text transformations belong to the NLP engine. The official API has been tested on the team-managed Page. Access to other Pages and the production collection method remain open. See [security guidelines](../../docs/security.md).
 
-The standalone offline proof of concept uses two synthetic adapters for regular and photo post shapes. Recognized video and Reel URLs return an unsupported-surface error until corresponding adapters are implemented and verified. Read the [technical specification and reference review](specification.md) and the [proof-of-concept plan and acceptance matrix](proof-of-concept-plan.md).
+The standalone collector has an offline fixture mode and an opt-in headed Chromium mode. Offline mode uses two synthetic adapters for regular and photo posts. The live DOM reader has candidate rules for regular, photo, video, and Reel permalinks. These rules have synthetic regression coverage. Compatibility with Facebook is pending an authorized live smoke test. See the [technical specification and reference review](specification.md) and the [acceptance matrix](proof-of-concept-plan.md).
 
 ## Run the offline proof
 
@@ -25,4 +25,16 @@ Use only synthetic local HTML for `--fixture`. The supplied URL is validated and
 
 Replies are excluded by default. Set `--include-replies` to collect them, with parent references where available. Use `--observation-ms`, `--max-actions`, and `--max-records` to change the offline defaults of 15000, 5, and 100. Set `--max-actions 0` to inspect only the initially rendered content. The fixture runner reports unknown reported totals as null.
 
-Live Facebook layouts and allowed interactions still need separate authorization and smoke tests. Passing the fixtures demonstrates the collector's behavior with controlled markup.
+## Run on an authorized post
+
+After confirming authorization for automated observation of a specific post and the permitted interactions, install headed Chromium and set `$post` to that permalink:
+
+```powershell
+npm ci
+npx playwright install chromium
+npm run --silent collect -- "$post" --live --authorized-post "$post" --observation-ms 45000
+```
+
+`--authorized-post` records the operator's opt-in for the matching permalink. Authorization must already be in place. The runner starts a fresh Chromium session and stops if it detects an access check, rate limit, or off-target navigation. While the window is open, use permitted visible controls to load or expand comments. Set `--include-replies` if replies are within scope. The live action budget is zero and automation of comment controls is unavailable in this increment. The default observation budget is 15 seconds and the record budget is 100. Use `--observation-ms` and `--max-records` to change them.
+
+The current reader relies on English desktop comment labels, visible same-post comment permalinks, and an identifiable rendered text body. It omits ambiguous or collapsed bodies. Successful observations produce partial results with unknown eligible totals. If the reader cannot identify a thread, including an apparent empty thread, it reports a failure. Keep the JSON local and handle it under the [data handling guidelines](../../docs/security.md).

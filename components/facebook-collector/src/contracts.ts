@@ -91,11 +91,19 @@ export function parsePostUrl(input: string): PostTarget | null {
   const queryForms: Array<[Surface, string, string]> = [
     ['photo', '/photo', 'fbid'],
     ['video', '/watch', 'v'],
+    ['video', '/video.php', 'v'],
+    ['photo', '/photo.php', 'fbid'],
+    ['regular', '/permalink.php', 'story_fbid'],
+    ['regular', '/story.php', 'story_fbid'],
   ];
   for (const [surface, route, param] of queryForms) {
     const ids = url.searchParams.getAll(param);
     if (path === route && ids.length === 1 && /^\d+$/.test(ids[0])) {
-      return { surface, id: ids[0], url: `https://www.facebook.com${route}/?${param}=${ids[0]}` };
+      const owners = url.searchParams.getAll('id');
+      if (surface === 'regular' && (owners.length !== 1 || !/^\d+$/.test(owners[0]))) return null;
+      const ending = route.endsWith('.php') ? '' : '/';
+      const owner = surface === 'regular' ? `&id=${owners[0]}` : '';
+      return { surface, id: ids[0], url: `https://www.facebook.com${route}${ending}?${param}=${ids[0]}${owner}` };
     }
   }
   return null;

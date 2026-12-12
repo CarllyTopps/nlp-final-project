@@ -7,7 +7,7 @@
   },
   "scripts": {
     "collect": "node src/cli.ts",
-    "test": "node --test tests/collector.test.ts",
+    "test": "node --test \"tests/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

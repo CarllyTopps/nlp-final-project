@@ -1,10 +1,10 @@
 # Facebook collector proof-of-concept implementation plan
 
-**Status: Offline phase approved.** Scope is the collector only. See the [technical specification](specification.md) for alternatives, data semantics, and limits. Live collection still needs separate authorization.
+**Status: Offline suite and opt-in Chromium runner implemented.** Scope is the collector only. See the [technical specification](specification.md) for data semantics and limits. Live compatibility is pending a smoke test within an established authorization scope.
 
-**Goal:** Use a local runner to produce validated JSON for two synthetic post layouts through the same adapter boundary. Reserve the separately authorized live smoke test as a later checkpoint.
+**Goal:** Use the local runner to exercise collection, maintain deterministic regressions, and verify Facebook compatibility on individually authorized posts.
 
-**Architecture:** Browser-compatible extractor and result builder, plus a thin Playwright runner. **Proposed stack:** TypeScript, Node.js, and Playwright Chromium. Exact tool versions are chosen after approval.
+**Architecture:** Browser-compatible extractor and result builder, plus a Playwright runner. **Stack:** TypeScript, Node.js, and Playwright Chromium.
 
 ## Proposed work sequence
 
@@ -34,4 +34,6 @@ Keep local fixtures deterministic and use one agreed desktop Chromium configurat
 
 ## Live approval gate
 
-The first offline fixtures cover regular and photo shapes, both reply modes, separate top-level and reply coverage, and configurable budgets. Video and Reels are recognized URL families pending adapters. An offline run may only serve synthetic content. Show that increasing the test record cap above 100 works without a core rewrite. Confirm the permitted live target and interactions in the [technical specification](specification.md#open-live-decisions) before adding the live runner. The NLP engine and Chrome extension interface remain outside this plan.
+The fixture suite covers both reply modes, independent top-level and reply coverage, off-target navigation, and record budgets above 100. Rendered regression cases exercise candidate permalink rules for regular, photo, video, and Reel posts. Confirm the target and interactions in the [technical specification](specification.md#open-live-decisions) before running POC-07.
+
+Start with an approved regular post and run with replies disabled and enabled. Check dynamically loaded comments using only permitted visible controls. Repeat the same checks separately for photo posts, video posts, and Reels when approved targets are available. Record each surface as pending, passed, or failed and summarize any discrepancies with sanitized notes. The current browser mode has no automated loading. Validate any proposed automation separately.

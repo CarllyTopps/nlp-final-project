@@ -1,0 +1,13 @@
+# Project documentation
+
+| Document | When to read it |
+| --- | --- |
+| [Requirements and initial specification](requirements.md) | Check confirmed scope, proposed user flow, and unresolved product decisions |
+| [Architecture](architecture.md) | Find component boundaries, dependency direction, and possible supporting services |
+| [Shared contracts](../contracts/README.md) | Review proposed data exchanged between components |
+| [Roadmap](roadmap.md) | Find approval gates, sequencing, and checkpoints |
+| [Architecture decisions](decisions/README.md) | Review the layout decision and pending runtime choices |
+| [Testing](testing.md) | Plan component, integration, and research verification |
+| [Security and data handling](security.md) | Handle external access, comments, and credentials |
+
+**Confirmed** means set by the project brief or recorded as approved. **Proposed** means a candidate for review. **Open** means a decision or evidence is still needed. An accepted repository layout does not approve a runtime specification.

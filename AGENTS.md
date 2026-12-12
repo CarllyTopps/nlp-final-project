@@ -1,6 +1,6 @@
 # Repository instructions
 
-These instructions are provisional and will be expanded once the requirements, architecture, data contracts, and development roadmap are finalized.
+These instructions govern the repository. Start with the [documentation index](docs/README.md). Requirements, interfaces, and runtime design choices are subject to the status recorded in their respective documents.
 
 - Preserve the existing project workspace.
 - Do not invent project requirements, architectural decisions, or model behavior.
@@ -12,3 +12,12 @@ These instructions are provisional and will be expanded once the requirements, a
 - Never commit secrets, credentials, or restricted datasets.
 - Never force push.
 - Report completed changes, verification results, commit hashes, and push status.
+
+## Development conventions
+
+- Place changes under the component that owns the behavior. Use its README to identify responsibilities and read the shared contract before changing inputs or outputs.
+- Integrate through shared contracts. Keep platform retrieval out of the NLP engine, model execution out of the collector, and display logic in the extension.
+- Keep component tests with their component. Use the root [tests directory](tests/README.md) for cross-component checks and shared synthetic fixtures.
+- Update affected contracts, component docs, and tests together when a boundary changes. Record durable architectural choices in the [decision log](docs/decisions/README.md).
+- Treat draft designs as proposals. Escalate conflicts with approved specs and record unresolved decisions before implementing behavior that depends on them.
+- Follow the [security and data handling guidelines](docs/security.md). Review the staged diff before committing and confirm the push result afterward.

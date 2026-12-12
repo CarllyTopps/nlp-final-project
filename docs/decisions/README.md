@@ -1,0 +1,8 @@
+# Architecture decision records
+
+| Record | Status |
+| --- | --- |
+| [ADR 0001: Component-first repository layout](0001-component-layout.md) | Adopted for repository organization |
+| [ADR 0002: Analysis runtime placement](0002-runtime-placement.md) | Proposed, pending review |
+
+When recording a decision, include status, context, options, rationale, and consequences. Update earlier records when a new decision supersedes them.

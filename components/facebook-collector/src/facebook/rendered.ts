@@ -13,9 +13,37 @@ export function readFacebookThread({ target, includeReplies }: {
   const visible = (element: Element) =>
     element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible'
     && !element.closest('[hidden], [aria-hidden="true"]');
-  if ([...document.querySelectorAll('[role="dialog"] input[type="password"], main form input[type="password"]')].some(visible)) {
-    snapshot.state = 'access_denied';
-    return snapshot;
+  const modal = 'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
+  const notices = [...document.querySelectorAll<HTMLElement>(
+    'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="alert"], h1',
+  )].filter(notice => visible(notice) && !notice.closest('[role="article"]'));
+  const labels = notices.flatMap(notice => [
+    notice.getAttribute('aria-label') ?? '',
+    notice.matches('[role="alert"], h1') ? notice.innerText : '',
+    ...[...notice.querySelectorAll<HTMLElement>('h1, h2, [role="heading"]')]
+      .filter(heading => visible(heading) && !heading.closest('[role="article"]')).map(heading => heading.innerText),
+  ]).map(label => label.trim().replace(/\s+/g, ' '));
+  if (labels.some(label => /^(too many requests|rate limit exceeded)[.!]?$/i.test(label))) {
+    return { ...snapshot, state: 'access_denied', accessSignal: 'rate_limit_notice' };
+  }
+  if (labels.some(label => /^(access denied|this (content|page) (is not|isn['’]t) available( right now)?|you don['’]t have permission to view this content)[.!]?$/i.test(label))) {
+    return { ...snapshot, state: 'access_denied', accessSignal: 'restriction_notice' };
+  }
+  for (const input of document.querySelectorAll('input[type="password"]')) {
+    const dialog = input.closest(modal);
+    const form = input.closest('form');
+    if ((!dialog && !form?.closest('main, [role="main"]')) || !visible(input)) continue;
+    if (!dialog && input.closest('[role="banner"]')) {
+      snapshot.nonmodalPasswordBanner = true;
+      continue;
+    }
+    const action = form?.getAttribute('action');
+    const formUrl = action && URL.canParse(action, document.baseURI) ? new URL(action, document.baseURI) : null;
+    const loginAction = formUrl?.origin === location.origin && /^\/login(?:\.php|\/|$)/i.test(formUrl.pathname);
+    const dialogLabels = dialog ? [dialog.getAttribute('aria-label') ?? '',
+      ...[...dialog.querySelectorAll<HTMLElement>('h1, h2, [role="heading"]')].filter(visible).map(heading => heading.innerText)] : [];
+    const loginHeading = dialogLabels.some(label => /^(log in|sign in)( to (facebook|continue))?[.!]?$/i.test(label.trim()));
+    return { ...snapshot, state: 'access_denied', accessSignal: loginAction || loginHeading ? 'login_prompt' : 'ambiguous_password_field' };
   }
 
   const container = '[role="article"][aria-label]';

@@ -6,6 +6,9 @@ import type { CollectionOptions, CollectionResult, Issue, PostTarget } from './c
 import { fixtureAdapterFor } from './facebook/adapter.ts';
 import type { BrowserAdapter } from './facebook/adapter.ts';
 import { readFacebookThread } from './facebook/rendered.ts';
+import { accessIssue, statusAccessSignal } from './facebook/access.ts';
+import { finishBrowser, reportResult } from './debug.ts';
+import type { DebugLog } from './debug.ts';
 
 export { parsePostUrl };
 
@@ -22,16 +25,23 @@ function validOptions(options: CollectionOptions): boolean {
     && Number.isSafeInteger(observationMs) && observationMs >= 1 && observationMs <= 2_147_483_647;
 }
 
-async function inBrowser(includeReplies: boolean, headless: boolean, run: (browser: Browser) => Promise<CollectionResult>) {
+async function inBrowser(includeReplies: boolean, headless: boolean, run: (browser: Browser) => Promise<CollectionResult>,
+  debug?: DebugLog) {
+  debug?.('launch', { headless });
   const browser = await chromium.launch({ headless }).catch(() => null);
-  if (!browser) return failure(null, includeReplies, 'browser_failure', 'Could not start Chromium. Install the Playwright browser and retry.');
+  if (!browser) return reportResult(failure(null, includeReplies, 'browser_failure',
+    'Could not start Chromium. Install the Playwright browser and retry.'), debug);
+  let result: CollectionResult;
   try {
-    return await run(browser);
+    result = await run(browser);
   } catch {
-    return failure(null, includeReplies, 'browser_failure', 'The browser runner could not finish.');
-  } finally {
-    await browser.close();
+    result = browser.isConnected()
+      ? failure(null, includeReplies, 'browser_failure', 'The browser runner could not finish.')
+      : failure(null, includeReplies, 'browser_closed', 'Chromium closed before the collector finished.');
   }
+  reportResult(result, debug);
+  await finishBrowser(browser, debug, browser.contexts()[0]?.pages()[0]);
+  return result;
 }
 
 export async function collectFixture(url: string, html: string, overrides: Partial<CollectionOptions> = {},
@@ -69,23 +79,26 @@ export async function collectFixture(url: string, html: string, overrides: Parti
   });
 }
 
-export async function collectLive(url: string, authorizedPost: string, overrides: Partial<CollectionOptions> = {}) {
+export async function collectLive(url: string, authorizedPost: string, overrides: Partial<CollectionOptions> = {}, debug?: DebugLog) {
   const options = { ...offlineDefaults, maxActions: 0, ...overrides };
   const { includeReplies } = options;
-  if (!validOptions(options)) {
-    return failure(null, includeReplies === true, 'invalid_budget', 'Choose valid action, record, and observation budgets.');
-  }
   const target = parsePostUrl(url);
-  if (!target) return failure(null, includeReplies, 'invalid_target', 'The URL is not a recognized Facebook post permalink.');
-  if (parsePostUrl(authorizedPost)?.url !== target.url) {
-    return failure(null, includeReplies, 'authorization_required', 'Provide the exact post permalink you are authorized to collect.');
+  const authorized = target !== null && parsePostUrl(authorizedPost)?.url === target.url;
+  debug?.('preflight', { surface: target?.surface ?? 'unknown', authorized });
+  if (!validOptions(options)) {
+    return reportResult(failure(null, includeReplies === true, 'invalid_budget', 'Choose valid action, record, and observation budgets.'), debug);
+  }
+  if (!target) return reportResult(failure(null, includeReplies, 'invalid_target', 'The URL is not a recognized Facebook post permalink.'), debug);
+  if (!authorized) {
+    return reportResult(failure(null, includeReplies, 'authorization_required', 'Provide the exact post permalink you are authorized to collect.'), debug);
   }
   if (options.maxActions !== 0) {
-    return failure(null, includeReplies, 'live_actions_unsupported', 'Live collection currently observes only comments loaded through ordinary browser interaction.');
+    return reportResult(failure(null, includeReplies, 'live_actions_unsupported', 'Live collection currently observes only comments loaded through ordinary browser interaction.'), debug);
   }
   return inBrowser(includeReplies, false, async browser => {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     const page = await context.newPage();
+    debug?.('navigation', { phase: 'opening_post', timeoutMs: 15_000 });
     let blockedNavigation: CollectionResult | undefined;
     await context.route('**/*', async route => {
       const request = route.request();
@@ -95,50 +108,80 @@ export async function collectLive(url: string, authorizedPost: string, overrides
       if (!frame) return route.abort();
       if (frame.parentFrame()) return route.continue();
       if (frame !== page.mainFrame()) return route.abort();
-      const invalid = checkPage(request.url(), target, includeReplies, false);
+      const invalid = checkPage(request.url(), target, includeReplies, false, debug);
       if (!invalid) return route.continue();
       blockedNavigation = invalid;
       await route.abort();
     });
-    const response = await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => null);
+    const response = await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(error => {
+      debug?.('navigation', { phase: 'load_failed', reason: error?.name === 'TimeoutError' ? 'timeout' : 'navigation_error' });
+      return null;
+    });
     if (blockedNavigation) return blockedNavigation;
     if (!response) return failure(null, includeReplies, 'navigation_failed', 'Chromium could not open the authorized post within the navigation budget.');
-    if ([401, 403, 429].includes(response.status())) {
-      return failure(null, includeReplies, 'access_denied', 'Facebook denied or rate-limited access. Collection stopped.');
+    const status = response.status();
+    debug?.('navigation', { phase: 'response', status });
+    const signal = statusAccessSignal(status);
+    if (signal) {
+      const issue = accessIssue(signal);
+      return failure(null, includeReplies, issue.code, issue.message);
     }
     if (!response.ok()) return failure(null, includeReplies, 'navigation_failed', 'Facebook did not return a usable post page.');
-    const result = await observePage(page, target, options, undefined, false, () => blockedNavigation);
+    const result = await observePage(page, target, options, undefined, false, () => blockedNavigation, debug);
     return blockedNavigation ?? result;
-  });
+  }, debug);
 }
 
-function checkPage(url: string, target: PostTarget, includeReplies: boolean, fixture: boolean): CollectionResult | undefined {
+function checkPage(url: string, target: PostTarget, includeReplies: boolean, fixture: boolean, debug?: DebugLog): CollectionResult | undefined {
   if (fixture && url === target.url) return undefined;
   const current = parsePostUrl(url);
   if (!fixture && current?.surface === target.surface && current.id === target.id) return undefined;
   const location = new URL(url);
-  if (!fixture && ['facebook.com', 'www.facebook.com'].includes(location.hostname)
-      && /^\/(login(?:\.php)?|checkpoint|recover)(?:\/|$)/i.test(location.pathname)) {
-    return failure(null, includeReplies, 'access_denied', 'Facebook requested authentication or an access check. Collection stopped.');
+  if (!fixture && ['facebook.com', 'www.facebook.com', 'm.facebook.com'].includes(location.hostname)) {
+    const signal = /^\/login(?:\.php)?(?:\/|$)/i.test(location.pathname) ? 'login_route'
+      : /^\/(checkpoint|recover)(?:\/|$)/i.test(location.pathname) ? 'checkpoint_route' : null;
+    if (signal) {
+      debug?.('navigation', { phase: 'blocked', signal });
+      const issue = accessIssue(signal);
+      return failure(null, includeReplies, issue.code, issue.message);
+    }
   }
+  debug?.('navigation', { phase: 'blocked', signal: 'off_target' });
   return failure(null, includeReplies, 'post_mismatch', 'The browser left the requested post.');
 }
 
 async function observePage(page: Page, target: PostTarget, options: CollectionOptions, adapter?: BrowserAdapter,
-  fixture = false, blockedNavigation: () => CollectionResult | undefined = () => undefined): Promise<CollectionResult> {
+  fixture = false, blockedNavigation: () => CollectionResult | undefined = () => undefined, debug?: DebugLog): Promise<CollectionResult> {
   const { includeReplies, maxActions, maxRecords, observationMs } = options;
   const deadline = performance.now() + observationMs;
   const batch = new CommentBatch(maxRecords, includeReplies);
   let actions = 0;
   let recognized = false;
   let stop: Issue | undefined;
+  let previousDiagnostic = '';
+  debug?.('observation', { phase: 'started', observationMs, maxRecords, includeReplies });
   while (true) {
-    const invalid = blockedNavigation() ?? checkPage(page.url(), target, includeReplies, fixture);
+    const invalid = blockedNavigation() ?? checkPage(page.url(), target, includeReplies, fixture, debug);
     if (invalid) return invalid;
     const snapshot = adapter
       ? await page.evaluate(adapter.read, { adapter: adapter.layout, postId: target.id, includeReplies })
       : await page.evaluate(readFacebookThread, { target, includeReplies });
-    if (snapshot.state === 'access_denied') return failure(null, includeReplies, 'access_denied', 'The browser displayed an access restriction.');
+    if (debug) {
+      const fields = {
+        state: snapshot.state,
+        signal: snapshot.accessSignal ?? (snapshot.nonmodalPasswordBanner ? 'nonmodal_banner_password_field' : 'none'),
+        recognizedRecords: snapshot.records.length,
+        skippedCandidates: snapshot.skipped.top_level + snapshot.skipped.reply,
+      };
+      const signature = JSON.stringify(fields);
+      if (signature !== previousDiagnostic) debug('observation', fields);
+      previousDiagnostic = signature;
+    }
+    if (snapshot.state === 'access_denied') {
+      const issue = snapshot.accessSignal ? accessIssue(snapshot.accessSignal)
+        : { code: 'access_denied', message: 'The browser displayed an access restriction.' };
+      return failure(null, includeReplies, issue.code, issue.message);
+    }
     if (snapshot.state === 'post_mismatch') return failure(null, includeReplies, 'post_mismatch', 'The rendered post did not match the requested post.');
     if (snapshot.state === 'recognized') {
       recognized = true;
@@ -182,7 +225,7 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
     await new Promise(resolve => setTimeout(resolve, Math.min(fixture ? 25 : 250, Math.max(0, deadline - performance.now()))));
   }
   if (!recognized) return failure(null, includeReplies, 'unrecognized_layout', 'No supported comment thread with verifiable post identity was recognized.');
-  const invalid = checkPage(page.url(), target, includeReplies, fixture);
+  const invalid = checkPage(page.url(), target, includeReplies, fixture, debug);
   if (invalid) return invalid;
   return batch.finish(target, stop);
 }

@@ -29,6 +29,9 @@ export interface ObservedComment {
   text: string;
 }
 
+export type AccessSignal = 'login_route' | 'checkpoint_route' | 'http_401' | 'http_403' | 'http_429'
+  | 'login_prompt' | 'restriction_notice' | 'rate_limit_notice' | 'ambiguous_password_field';
+
 export interface Snapshot {
   state: 'recognized' | 'unrecognized_layout' | 'post_mismatch' | 'access_denied';
   records: ObservedComment[];
@@ -36,6 +39,8 @@ export interface Snapshot {
   top: CoverageState;
   replies: CoverageState;
   canLoad: boolean;
+  accessSignal?: AccessSignal;
+  nonmodalPasswordBanner?: boolean;
 }
 
 export interface Issue {

@@ -38,3 +38,23 @@ npm run --silent collect -- "$post" --live --authorized-post "$post" --observati
 `--authorized-post` records the operator's opt-in for the matching permalink. Authorization must already be in place. The runner starts a fresh Chromium session and stops if it detects an access check, rate limit, or off-target navigation. While the window is open, use permitted visible controls to load or expand comments. Set `--include-replies` if replies are within scope. The live action budget is zero and automation of comment controls is unavailable in this increment. The default observation budget is 15 seconds and the record budget is 100. Use `--observation-ms` and `--max-records` to change them.
 
 The current reader relies on English desktop comment labels, visible same-post comment permalinks, and an identifiable rendered text body. It omits ambiguous or collapsed bodies. Successful observations produce partial results with unknown eligible totals. If the reader cannot identify a thread, including an apparent empty thread, it reports a failure. Keep the JSON local and handle it under the [data handling guidelines](../../docs/security.md).
+
+### Diagnose a live run
+
+Use the same authorized permalink with `--debug`.
+
+```powershell
+npm run --silent collect -- "$post" --live --authorized-post "$post" --debug
+```
+
+The terminal shows preflight, launch, navigation, observation, and termination on stderr. Diagnostics include the post surface, main document HTTP status when available, classified signals, and counts. They omit URLs, identifiers, credentials, page text, and raw browser errors. Collection stops normally. If the Chromium window is still open, the CLI waits for you to close it before writing the JSON result to stdout and exiting. Preflight or launch failures may have no window to inspect.
+
+| Termination reason | Interpretation |
+| --- | --- |
+| `login_required` | A login route, HTTP 401, or recognized credential prompt was detected. |
+| `access_denied` | A checkpoint, HTTP 403, or a recognized access notice was detected. |
+| `rate_limited` | HTTP 429 or a recognized rate-limit notice was detected. |
+| `unrecognized_layout` | The reader could not verify a supported thread within the observation window. |
+| `possible_false_positive` | A password field looked potentially blocking without enough evidence to determine why. Collection stops for inspection. |
+
+A password form in an explicitly non-modal page banner can appear alongside a visible photo thread. The debug log identifies this signal separately. The reader still requires matching post and comment evidence and stops on confirmed or ambiguous gates. Debug mode uses the same authorization check and collection limits as a regular run.

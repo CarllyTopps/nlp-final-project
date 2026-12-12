@@ -61,7 +61,7 @@ test('candidate rendered adapter handles photo, video and Reel permalink forms o
 
 test('a login dialog, unverified post, or hidden collapsed body cannot produce usable live-style comments', async () => {
   for (const [html, code] of [
-    ['<div role="dialog"><form><input type="password"></form></div>', 'access_denied'],
+    ['<div role="dialog" aria-label="Log in to Facebook"><form><input type="password"></form></div>', 'login_required'],
     ['<div role="article" aria-label="Comment by Alex"><div dir="auto">Other</div><a href="/example/posts/999?comment_id=1">1h</a></div>', 'unrecognized_layout'],
   ]) {
     const result = await collectFixture(target, html, { observationMs: 200 }, 'rendered');
@@ -74,6 +74,44 @@ test('a login dialog, unverified post, or hidden collapsed body cannot produce u
   assert.equal(collapsed.status, 'partial');
   assert.equal(collapsed.comments.length, 0);
   assert.equal(collapsed.coverage.skippedCandidates, 1);
+});
+
+test('a nonmodal header login form does not block a verified photo thread', async () => {
+  const result = await collectFixture('https://www.facebook.com/photo/?fbid=202', `<main>
+    <header role="banner"><form action="/login"><input type="password"></form></header>
+    <div role="dialog"><article role="article" aria-label="Comment by Alex">
+      <div dir="auto">Visible comment.</div><a href="/photo/?fbid=202&amp;comment_id=1">1h</a>
+    </article></div>
+  </main>`, { observationMs: 200 }, 'rendered');
+  assert.equal(result.status, 'partial');
+  assert.deepEqual(result.comments.map(comment => comment.text), ['Visible comment.']);
+});
+
+test('ambiguous password fields and explicit blocking notices stop even with comments present', async () => {
+  for (const [gate, code] of [
+    ['<div role="dialog"><input type="password"></div>', 'possible_false_positive'],
+    ['<div role="alertdialog"><h2>This content isn’t available right now</h2></div>', 'access_denied'],
+    ['<div role="alert">Too many requests</div>', 'rate_limited'],
+  ]) {
+    const result = await collectFixture(target, `${gate}<article role="article" aria-label="Comment by Alex">
+      <div dir="auto">Comment behind gate.</div><a href="/example/posts/101?comment_id=1">1h</a>
+    </article>`, { observationMs: 200 }, 'rendered');
+    assert.equal(result.status, 'failed');
+    assert.equal(result.issues[0].code, code);
+    assert.deepEqual(result.comments, []);
+  }
+});
+
+test('a login prompt appearing during observation discards previously observed records', async () => {
+  const result = await collectFixture(target, `<article role="article" aria-label="Comment by Alex">
+    <div dir="auto">A comment observed before the prompt.</div><a href="/example/posts/101?comment_id=1">1h</a>
+  </article>
+  <div role="dialog" aria-label="Log in to Facebook" hidden><input type="password"></div>
+  <script>setTimeout(() => document.querySelector('[role="dialog"]').hidden = false, 120)</script>`,
+  { observationMs: 700 }, 'rendered');
+  assert.equal(result.status, 'failed');
+  assert.equal(result.issues[0].code, 'login_required');
+  assert.deepEqual(result.comments, []);
 });
 
 test('rendered DOM polling collects later comments once and ignores a malformed link', async () => {

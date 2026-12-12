@@ -69,6 +69,7 @@ Offline defaults are 15 seconds of observation, five load actions, and 100 outpu
 - The DOM reader matches a visible English comment or reply label with a visible comment permalink for the same post. It accepts one unambiguous text body and resolves a reply to its observed parent when the available evidence agrees. The output remains the shared version 1 batch.
 - The browser runner polls for rendered changes during the observation budget. The operator loads more comments or expands text and replies through permitted visible controls. Automated load actions remain available in the synthetic runner only.
 - The current DOM reader cannot verify eligible totals, full coverage, or a genuinely empty thread from live page markup. Recognized results report partial coverage. If no thread can be verified, the run fails with a diagnostic. Locale, account access, post layouts, and deeper reply chains still need live evidence.
+- The [live CLI debug mode](README.md#diagnose-a-live-run) logs sanitized stages and stop reasons separately from the JSON result, then leaves the window open for operator inspection. Login, rate limits, confirmed restrictions, and ambiguous password prompts have distinct codes. Confirmed and ambiguous gates stop collection and discard observations in both modes.
 
 ## Open live decisions
 

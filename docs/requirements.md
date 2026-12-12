@@ -32,24 +32,14 @@ The initial operating scenario is a staff member reviewing feedback on one post,
 
 | Section | Proposed MVP | Future enhancement |
 | --- | --- | --- |
-| **Overview** | Post reference, run status, coverage and limits, headline counts, plus one labeled comparison chart with equivalent text values | Trends across posts or reporting periods |
+| **Overview** | Compact post context, run status, coverage caveats, headline counts, and a short topic preview when available | Trends across posts or reporting periods |
 | **Comments** | Search comment text. Filter by actionable or other. Show labels beside their source text and keep the text available when changing views. | Topic and uncertainty filters where supported, review workflow, bookmarks |
 | **Topics** | Topic keywords, assigned suggestion count, and representative comment excerpts linked back to the comment result. Explain when topic results are unavailable. | Topic search, analyst annotations, cross-post topic tracking |
 | **Saved suggestions** | Introduce the section when bookmarking and retention are approved. | Personal bookmarks, followed by sharing if needed |
 | **Analysis history** | Review the current result within the session. | Persistent history with clear retention and deletion |
 | **Settings** | Surface any necessary controls in context. | Language preferences, account and workspace configuration |
 
-The side panel is the preferred direction and still requires a usability check. With the panel narrow, favor a short hierarchy, vertically stacked results, and few chart elements. Test keyboard navigation, visible focus, sensible reading order, announced progress and errors, and layouts that keep long Filipino-English comments readable. Use text and icons with color, give charts a text equivalent, and keep common actions reachable without a mouse. Check accessibility with users before setting a formal conformance target. [Chrome Side Panel API](https://developer.chrome.com/docs/extensions/reference/api/sidePanel)
-
-### Interface prototype review
-
-The supplied prototype is a visual reference for the side panel. Its DPWH example, counts, and topics are simulated. The workspace header does not indicate an agency partnership or a confirmed workspace feature. The dark palette and visual styling remain open.
-
-- **Keep the overview order.** Show the URL and action first, followed by analysis status, post details, and coverage before the results. Use **Review actionable suggestions** to open Comments with the actionable filter applied. The **Topics** view remains the place to inspect topic evidence.
-- **Separate coverage from analysis.** The mockup shows **500 / 540** for collection and **500 analyzed**. Make the counts separately labeled even when they happen to match. Use a coverage bar only when the total represents the same eligible comment scope. Otherwise show the collected count and state that total coverage is unknown.
-- **Keep charts selective.** The example's 127 actionable and 373 other comments reconcile to 500 analyzed and a 25.4% actionable rate. One accessible class breakdown is sufficient for the MVP. A short leading-topics preview may link to Topics. If language distribution is added later, show its denominator and how unknown or unsupported language is counted.
-- **Separate unassigned suggestions from discovered topics.** The mockup places “Unassigned suggestions” in the ranked list. Show it as a separate count so readers do not mistake it for a citizen concern. Keep those comments accessible through the actionable filter.
-- **Mark the data mode before results.** Retain a clear **Demo mode · Simulated results** label when displaying synthetic data. Keep Saved, History, and workspace or account controls outside the primary MVP navigation until their behaviors and data handling are approved.
+The compact side panel is the proposed MVP. An optional full-page extension view can support detailed review if the team approves it for the pilot or a later release. See the [interface specification](interface.md) for the prototype review, information hierarchy, collapsed states, responsiveness, and handoff between views.
 
 ## Proposed analysis behavior
 
@@ -58,7 +48,7 @@ The supplied prototype is a visual reference for the side panel. Its DPWH exampl
 - Classify each eligible comment as **actionable** or **other** using the approved annotation definition. An identifiable action directed to an agency is the working basis. Politeness markers and linguistic cues are features, and implied requests, mixed intent, and questions seeking information need approved labeling rules.
 - Show **collected** and **analyzed** separately. Collected means distinct comments accepted into the batch under the approved collection rules. Analyzed means comments assigned one of the two labels. Show excluded or unprocessed counts where available.
 - Calculate **actionable percentage = actionable / analyzed**. Show an unavailable value when analyzed is zero. Actionable plus other should equal analyzed. Search filters may show a local result count while the overview remains scoped to the run.
-- Show coverage as complete within the known collection scope, partial, or unknown. Include a reason when known, such as a collection cap, a time limit, or restricted comments. A platform comment count, when available, may include replies or records outside the scope. Display it with its scope and avoid using it as a coverage denominator unless the counts are comparable.
+- Show coverage as complete within the known collection scope, partial, or unknown. Include a reason when known, such as a collection cap, a time limit, or restricted comments. In the mockup, **500 / 540** is valid as a coverage ratio only if 540 counts the same eligible comments. A platform count may include replies or other records outside the scope. Label its scope when displayed.
 - Keep raw classification scores out of the MVP display unless interpretation and reliability have been evaluated. If a later review marker flags uncertainty, define its threshold, explain what it means, and report how it affects counts. An uncalibrated score should not be presented as a probability.
 
 ### Topic modeling
@@ -110,7 +100,7 @@ Bookmarks, analysis history, and report export are valuable once staff need to r
 | Decision | What the team needs to settle |
 | --- | --- |
 | Pilot target and permission | Managed Test Page, cooperating agency, or unrelated Pages with Meta approval. Which post formats and comment types qualify? |
-| MVP and UI | Approve the URL-first scope and three primary views. Confirm whether current-tab input, bookmarking, or report export is essential for the demo. Confirm interface languages and accessibility targets. |
+| MVP and UI | Approve the URL-first scope and three primary views. Decide whether the optional full-page view, current-tab input, bookmarking, or report export is essential for the demo. Confirm interface languages and accessibility targets. See [interface review checks](interface.md#proposed-review-checks). |
 | Access and runtime | Select the audience and enrollment approach. Decide what runs in Chrome or a service, whether login is needed, and who operates the deployment. See [ADR 0002](decisions/0002-runtime-placement.md). |
 | Data handling | Approve fields, redaction, storage location, retention, deletion, export, and whether any live data may be reused for research. |
 | Classification quality | Approve labeling boundaries, independent review, acceptance metrics and thresholds, uncertainty policy, and treatment of unsupported languages. |

@@ -27,6 +27,8 @@ An analysis coordinator would translate a user request into collection and analy
 
 The collector owns source cleanup and validation. The engine owns linguistic normalization and features used by the model, consistently across training and prediction. Model artifacts would carry versions for reproducibility, with storage and packaging still open. The extension reads the analysis result contract, including collection coverage, without needing provider internals or model training code.
 
+The proposed side panel and optional full-page tab are two surfaces of the same extension. Both would consume the same result snapshot and reuse UI components. Opening a second view would not initiate another analysis. See the [interface state proposal](interface.md#proposed-shared-state-between-views). This leaves service placement and storage open.
+
 ## Supporting components
 
 | Concern | Proposed starting point or trigger |

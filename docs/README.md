@@ -3,6 +3,7 @@
 | Document | When to read it |
 | --- | --- |
 | [CivicLens product specification](requirements.md) | Review confirmed scope, proposed MVP and acceptance checks, future features, and open decisions |
+| [Interface specification](interface.md) | Review the compact side panel, responsive behavior, and optional full-page extension view |
 | [Architecture](architecture.md) | Find component boundaries, dependency direction, and possible supporting services |
 | [Shared contracts](../contracts/README.md) | Review proposed data exchanged between components |
 | [Roadmap](roadmap.md) | Find approval gates, sequencing, and checkpoints |

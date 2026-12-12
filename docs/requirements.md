@@ -41,6 +41,16 @@ The initial operating scenario is a staff member reviewing feedback on one post,
 
 The side panel is the preferred direction and still requires a usability check. With the panel narrow, favor a short hierarchy, vertically stacked results, and few chart elements. Test keyboard navigation, visible focus, sensible reading order, announced progress and errors, and layouts that keep long Filipino-English comments readable. Use text and icons with color, give charts a text equivalent, and keep common actions reachable without a mouse. Check accessibility with users before setting a formal conformance target. [Chrome Side Panel API](https://developer.chrome.com/docs/extensions/reference/api/sidePanel)
 
+### Interface prototype review
+
+The supplied prototype is a visual reference for the side panel. Its DPWH example, counts, and topics are simulated. The workspace header does not indicate an agency partnership or a confirmed workspace feature. The dark palette and visual styling remain open.
+
+- **Keep the overview order.** Show the URL and action first, followed by analysis status, post details, and coverage before the results. Use **Review actionable suggestions** to open Comments with the actionable filter applied. The **Topics** view remains the place to inspect topic evidence.
+- **Separate coverage from analysis.** The mockup shows **500 / 540** for collection and **500 analyzed**. Make the counts separately labeled even when they happen to match. Use a coverage bar only when the total represents the same eligible comment scope. Otherwise show the collected count and state that total coverage is unknown.
+- **Keep charts selective.** The example's 127 actionable and 373 other comments reconcile to 500 analyzed and a 25.4% actionable rate. One accessible class breakdown is sufficient for the MVP. A short leading-topics preview may link to Topics. If language distribution is added later, show its denominator and how unknown or unsupported language is counted.
+- **Separate unassigned suggestions from discovered topics.** The mockup places “Unassigned suggestions” in the ranked list. Show it as a separate count so readers do not mistake it for a citizen concern. Keep those comments accessible through the actionable filter.
+- **Mark the data mode before results.** Retain a clear **Demo mode · Simulated results** label when displaying synthetic data. Keep Saved, History, and workspace or account controls outside the primary MVP navigation until their behaviors and data handling are approved.
+
 ## Proposed analysis behavior
 
 ### Classifications and statistics
@@ -91,6 +101,7 @@ Bookmarks, analysis history, and report export are valuable once staff need to r
 - An authorized pilot user can start with a supported post URL and complete the workflow in Chrome. A verified known post run records how many eligible comments were returned. A synthetic test covers the same interface.
 - Each displayed prediction and displayed topic example can be traced to a comment in the analysis batch. Counts reconcile, including partial analysis and zero analyzed.
 - The side panel works with keyboard input and gives users distinct, understandable outcomes for access denial, partial coverage, zero actionable suggestions, and unavailable topics.
+- A user can move from the overview to the actionable comments. A synthetic run is labeled as such, and an unknown or incomparable platform total produces no coverage percentage.
 - The team signs off on independent label review and classifier evaluation criteria before reporting model quality. Test topic usefulness on examples with coherent themes and examples where the correct behavior is to skip grouping.
 - Before a hosted pilot, approve the authorization boundary, privacy owner, permitted data flow, and operational limits. Verify that the extension exposes no privileged credentials.
 

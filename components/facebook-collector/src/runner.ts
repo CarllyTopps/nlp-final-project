@@ -1,22 +1,16 @@
 import { chromium } from 'playwright';
 import type { Browser, Page } from 'playwright';
-import { emptyResult, CommentBatch } from './result.ts';
+import { CommentBatch, failure } from './result.ts';
 import { offlineDefaults, parsePostUrl } from './contracts.ts';
 import type { CollectionOptions, CollectionResult, Issue, PostTarget } from './contracts.ts';
 import { fixtureAdapterFor } from './facebook/adapter.ts';
 import type { BrowserAdapter } from './facebook/adapter.ts';
 import { readFacebookThread } from './facebook/rendered.ts';
-import { accessIssue, statusAccessSignal } from './facebook/access.ts';
+import { accessIssue, routeAccessSignal, statusAccessSignal } from './facebook/access.ts';
 import { finishBrowser, reportResult } from './debug.ts';
 import type { DebugLog } from './debug.ts';
 
 export { parsePostUrl };
-
-function failure(target: PostTarget | null, replies: boolean, code: string, message: string): CollectionResult {
-  const result = emptyResult(target, replies);
-  result.issues.push({ code, message });
-  return result;
-}
 
 function validOptions(options: CollectionOptions): boolean {
   const { includeReplies, maxActions, maxRecords, observationMs } = options;
@@ -136,15 +130,11 @@ function checkPage(url: string, target: PostTarget, includeReplies: boolean, fix
   if (fixture && url === target.url) return undefined;
   const current = parsePostUrl(url);
   if (!fixture && current?.surface === target.surface && current.id === target.id) return undefined;
-  const location = new URL(url);
-  if (!fixture && ['facebook.com', 'www.facebook.com', 'm.facebook.com'].includes(location.hostname)) {
-    const signal = /^\/login(?:\.php)?(?:\/|$)/i.test(location.pathname) ? 'login_route'
-      : /^\/(checkpoint|recover)(?:\/|$)/i.test(location.pathname) ? 'checkpoint_route' : null;
-    if (signal) {
-      debug?.('navigation', { phase: 'blocked', signal });
-      const issue = accessIssue(signal);
-      return failure(null, includeReplies, issue.code, issue.message);
-    }
+  const signal = fixture ? undefined : routeAccessSignal(url);
+  if (signal) {
+    debug?.('navigation', { phase: 'blocked', signal });
+    const issue = accessIssue(signal);
+    return failure(null, includeReplies, issue.code, issue.message);
   }
   debug?.('navigation', { phase: 'blocked', signal: 'off_target' });
   return failure(null, includeReplies, 'post_mismatch', 'The browser left the requested post.');

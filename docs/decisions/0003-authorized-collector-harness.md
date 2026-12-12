@@ -1,6 +1,6 @@
 # ADR 0003 — Authorized collector test harness
 
-**Status** Proposed, pending approval. This record concerns collector validation. [ADR 0002](0002-runtime-placement.md) still governs the open model and analysis runtime decisions.
+**Status** Approved and implemented for collector validation. Synthetic extension verification is complete. An authorized live smoke remains pending. [ADR 0002](0002-runtime-placement.md) still governs the open model and analysis runtime decisions.
 
 ## Evidence
 
@@ -17,9 +17,9 @@ In the operator's photo-post test, Facebook returned HTTP 200, then presented a 
 
 References for browser behavior are [Chrome activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab), [Chrome scripting](https://developer.chrome.com/docs/extensions/reference/api/scripting), and [Playwright authentication](https://playwright.dev/docs/auth).
 
-## Recommendation
+## Decision
 
-Approve a small unpacked MV3 harness under the [Chrome extension component](../../components/chrome-extension/README.md). Keep the existing Playwright CLI and regression suite. Defer a dedicated authenticated Playwright environment until a repeatable, separately authorized live check warrants the extra profile management.
+Use the small unpacked MV3 harness under the [Chrome extension component](../../components/chrome-extension/README.md#collector-test-harness). Keep the existing Playwright CLI and regression suite. Defer a dedicated authenticated Playwright environment until a repeatable, separately authorized live check warrants the extra profile management.
 
 1. Start from an operator-opened, specifically approved desktop photo post with seeded test comments. Use a toolbar action with `activeTab` and `scripting` and limit injection to the top frame in the isolated world. Keep broad host, cookie, and storage permissions out of the harness. Leave pasted-URL navigation, a side panel, and analysis outside this test. [Chrome content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts)
 2. Reuse the collector's TypeScript reader, target checks, access classification, accumulation, and version 1 result. Wrap only the browser-specific entry point. Revalidate the document and post identity before reading and accepting the result, including same-origin post changes. Use one short bounded run of comments already rendered by ordinary operator interaction. Stop and discard on a login prompt, restriction, rate limit, ambiguous gate, or target change. A DOM-only bridge can report visible notices and cannot infer main document HTTP status.

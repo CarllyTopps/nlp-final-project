@@ -12,6 +12,12 @@ export function emptyResult(target: PostTarget | null, includeReplies: boolean):
   };
 }
 
+export function failure(target: PostTarget | null, replies: boolean, code: string, message: string): CollectionResult {
+  const result = emptyResult(target, replies);
+  result.issues.push({ code, message });
+  return result;
+}
+
 export class CommentBatch {
   private records = new Map<string, ObservedComment>();
   private duplicates = new Map<string, number>();

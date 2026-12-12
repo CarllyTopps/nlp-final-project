@@ -1,5 +1,12 @@
 import type { AccessSignal, Issue } from '../contracts.ts';
 
+export function routeAccessSignal(url: string): AccessSignal | undefined {
+  const location = new URL(url);
+  if (!['facebook.com', 'www.facebook.com', 'm.facebook.com'].includes(location.hostname)) return;
+  if (/^\/login(?:\.php)?(?:\/|$)/i.test(location.pathname)) return 'login_route';
+  if (/^\/(checkpoint|recover)(?:\/|$)/i.test(location.pathname)) return 'checkpoint_route';
+}
+
 export function statusAccessSignal(status: number): AccessSignal | undefined {
   switch (status) {
     case 401: return 'http_401';

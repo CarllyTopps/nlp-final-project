@@ -32,7 +32,7 @@ Use **TypeScript with standard DOM APIs** for the extraction and result modules,
 
 Future Manifest V3 integration can invoke a bundled isolated-world content script after an explicit user action and pass its validated result to the extension coordinator. Evaluate `activeTab` with `scripting` for a user-invoked run on an active post. A pasted URL may require a separate approved navigation and permission flow. The kit and permission details remain open. [Chrome scripting API](https://developer.chrome.com/docs/extensions/reference/api/scripting)
 
-The [authorized collector test harness proposal](../../docs/decisions/0003-authorized-collector-harness.md) compares that extension path with authenticated Playwright and defines separate synthetic and live acceptance checks.
+The [approved Manifest V3 test harness](../chrome-extension/README.md#collector-test-harness) uses the same DOM reader and batch contract in the active tab. [ADR 0003](../../docs/decisions/0003-authorized-collector-harness.md) records the comparison with authenticated Playwright and the separate synthetic and live acceptance checks.
 
 ## Extraction, recovery, and maintenance rules
 

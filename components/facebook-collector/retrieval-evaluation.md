@@ -2,7 +2,37 @@
 
 **2026-12-13 · Experimental standalone mode.** Keep the existing browser host for development. Use [linked panel mode](README.md#test-share-links-and-group-threads) to compare the new resolver and panel logic with the original mode at `cce3378`. No extension change or new dependency. The application still needs a separate decision on production access.
 
-## Live results
+## Accuracy and larger batches
+
+Follow-up on 2026-12-13 using the standalone linked panel and the dedicated profile. These are individual observations on approved posts with no manual panel interaction. Every nonempty live batch remained partial. Counts may change with rendering, ranking, session and time. There was no controlled live post with an independently supplied answer key. No real post IDs, comment bodies or account data are stored here.
+
+| Additional input | Top-level | Replies | Unresolved skips | Outcome |
+| --- | ---: | ---: | ---: | --- |
+| Pictured Reel | 5 | 0 | 3 | Display advanced from 6 of 9 to 8 of 9. No loader remained. Three sticker or avatar items excluded. |
+| Watch with saved reference | 8 | 1 | 0 | Stalled at 8 of 14. One linked reply shows why displayed and collected counts can differ. |
+| Watch with plain query | 11 | 9 | 2 | Action limit. One reply had a verified batch parent. One truncated and one ambiguous candidate. |
+| Album photo | — | — | — | Navigation succeeded. Sidebar comment links used an opaque post ID with no verified link to the photo. Rejected with `post_mismatch`. |
+| Additional post share | 10 | 35 | 2 | Action limit. All 35 replies had batch parents. Two translated candidates remained excluded. |
+
+These runs allowed 15 actions, 100 records and 45 seconds with replies enabled. The original Reel screenshot showed three text records including an English translation. Its initially visible non-text candidates included five emoji rendered as images and two sticker-like images. Earlier code omitted inline image text and did not recognize the numbered loader. A separate intermittent opener failure logged an action timeout at the old 750 ms limit. After the wait adjustment two consecutive runs automatically opened, selected the original, scrolled, activated the numbered loader and scrolled again. Both retained the five-emoji string, included Vietnamese diacritics, and omitted the displayed English translation. Neither established what happened to the ninth item or verified every original character.
+
+| Earlier input, in original order | Top-level | Replies | Observed stop |
+| --- | ---: | ---: | --- |
+| Group video share | 5 | 1 | Stalled, one image excluded |
+| Earlier direct Reel, replies disabled | 5 | 0 | Stalled, one image excluded after expanding a collapsed comment |
+| First regular permalink share, replies enabled | 19 | 72 | 30 actions, 150 record cap, 60 seconds allowed. All 72 replies linked. |
+| Same share, top-level only | 150 | 0 | Record cap after 33 of 45 actions, 65 seconds allowed |
+| Group photo share | 4 | 2 | Stalled |
+| Direct group photo | 3 | 2 | Stalled, one truncated candidate |
+| Text share | 7 | 0 | Stalled |
+
+These runs used different budgets. The larger top-level count demonstrates capacity, not a measured recall gain. The change in reply scope and budget prevents a direct comparison.
+
+### Reproducible ground truth
+
+Run the [controlled cases](README.md#verify-extraction-and-diagnose-a-stall). The synthetic numbered Reel starts at six candidates and ends at nine, with six exact text bodies and three known media-only records. The synthetic Watch case has 100 parents, 100 replies with the same text, and a duplicate render. Assertions verify 200 retained identities, 100 parent links and one suppressed duplicate. Separate fixtures exercise long multilingual text, translations, hidden and reused controls, ambiguous bodies, video aliases and mismatched threads. These are regression checks. The [seeded live acceptance check](proof-of-concept-plan.md#acceptance-matrix) remains pending.
+
+## Initial live results at 408d339
 
 Six operator-approved inputs, sequential runs using the dedicated Chromium profile, English controls, Node 24.11.1 and Playwright 1.66.0. Each run began with the original URL, with no manual interaction. Limits were 18 seconds of observation after navigation, five actions, 40 records and replies enabled. The rows follow the supplied order. Historical counts refer to the earlier tests, which used separate resolution for shares. All current results were **partial** with unknown eligible totals.
 

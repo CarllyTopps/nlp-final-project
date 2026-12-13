@@ -17,6 +17,10 @@ export function createPanelSession({ target, includeReplies }: { target: PostTar
   let opened: { button: Element; player: Element } | undefined;
   let pinned: string | undefined;
   const acted = new WeakSet<Element>();
+  const translations = new Map<string, string>();
+  let lastLoad = -1;
+  let generation = 0;
+  let lastKeys = '';
   const article = '[role="article"][aria-label]';
   const panels = '[role="complementary"], [role="dialog"], section[aria-label="Comments" i], main, [role="main"]';
   const single = (url: URL, key: string) => url.searchParams.getAll(key).length === 1 ? url.searchParams.get(key) : null;
@@ -46,8 +50,9 @@ export function createPanelSession({ target, includeReplies }: { target: PostTar
             || (u.searchParams.has('reply_comment_id') && !single(u, 'reply_comment_id'))) continue;
         const match = u.pathname.match(groupPath);
         const path = u.pathname.replace(/\/$/, '');
-        const direct = path === expected.pathname.replace(/\/$/, '')
-          && [...expected.searchParams].every(([key, value]) => single(u, key) === value);
+        const direct = (path === expected.pathname.replace(/\/$/, '')
+          && [...expected.searchParams].every(([key, value]) => single(u, key) === value))
+          || (target.surface === 'video' && path === '/reel/' + target.id && !u.searchParams.has('v'));
         const postRoute = /^\/(?:[\w.]+\/(?:posts|videos)\/[\w]+|reel\/\d+|permalink\.php|story\.php|photo(?:\.php)?|video\.php|watch)$/.test(path);
         if (!direct && !match && !postRoute) continue; // e.g. an author's profile link
         if (match) {
@@ -89,18 +94,63 @@ export function createPanelSession({ target, includeReplies }: { target: PostTar
         break;
       }
     }
-    const buttons = [...(pane ?? root).querySelectorAll<HTMLElement>('button,[role="button"]')].filter(el => {
-      if (!inView(el) || acted.has(el) || el.closest('a,form,[role="alert"],[contenteditable=true],[aria-disabled=true],:disabled')
-          || el.closest(panels) !== root || el.closest('[dir="auto"]')?.closest(article)) return false;
-      const r = el.getBoundingClientRect();
-      return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
-    });
+    const keys = anchors.map(a => {
+      const u = new URL(a.href);
+      return u.searchParams.get('reply_comment_id') || u.searchParams.get('comment_id');
+    }).join(',');
+    if (keys !== lastKeys) {
+      generation++;
+      lastKeys = keys;
+    }
+    const records = new Set(anchors.map(a => a.closest(article)));
     const name = (el: HTMLElement) => (el.ariaLabel || el.innerText).trim().replace(/\s+/g, ' ');
-    const loads = buttons.filter(el => /^(view|show|see|load) (more|previous) comments$/i.test(name(el)));
-    if (loads.length === 1) return { kind: 'load_comments', el: loads[0] };
-    if (includeReplies) {
-      const reply = buttons.find(el => /^(view|show|see|load) (more replies|\d+ repl(?:y|ies)|replies)$/i.test(name(el)));
-      if (reply) return { kind: 'load_replies', el: reply };
+    const region = pane ?? root;
+    const counter = [...region.querySelectorAll<HTMLElement>('span,[role="status"],div')].find(el =>
+      !el.closest(article) && el.childElementCount <= 3 && /^\d[\d,]*\s+of\s+\d[\d,]*$/i.test(el.textContent?.trim() ?? '') && visible(el));
+    const counts = counter?.innerText.trim().replaceAll(',', '').split(/\s+of\s+/i).map(Number);
+    const info = {
+      displayed: counts?.[0] ?? -1, displayedTotal: counts?.[1] ?? -1, candidates: records.size,
+      busy: [...region.querySelectorAll('[aria-busy="true"],[role="progressbar"]')].some(el => !el.closest(article) && visible(el))
+        || region.ariaBusy === 'true',
+      blocked: 0, repeated: 0, loaders: 0, numbered: 0, remainingScroll: pane ? Math.max(0, Math.round(pane.scrollHeight - pane.scrollTop - pane.clientHeight)) : 0,
+    };
+    diagnostics = info;
+    const choices: { kind: string; el: HTMLElement }[] = [];
+    for (const el of region.querySelectorAll<HTMLElement>('button,[role="button"]')) {
+      if (!visible(el) || el.closest('a,form,[role="alert"],[contenteditable=true]') || el.closest(panels) !== root) continue;
+      const owner = el.closest(article);
+      const label = name(el);
+      const body = el.closest('[dir="auto"]');
+      const insideBody = owner && body && owner.contains(body);
+      const verifiedOwner = owner && records.has(owner)
+        && (includeReplies || (!/^reply by /i.test(owner.ariaLabel ?? '') && !owner.querySelector('a[href*="reply_comment_id"]')));
+      const kind = verifiedOwner && /^(see|show|view) original( text| comment)?( \([\p{L}\p{M} .-]+\))?$/iu.test(label) && !insideBody ? 'show_original'
+        : verifiedOwner && insideBody && /^(see|show) more$/i.test(label) ? 'expand_text'
+        : !owner && /^(view|show|see|load) (?:\d[\d,]* )?(more|previous) comments?$/i.test(label) ? 'load_comments'
+        : !insideBody && includeReplies && (!owner || verifiedOwner) && /^(view|show|see|load) (?:\d[\d,]* )?(?:more )?repl(?:y|ies)$/i.test(label) ? 'load_replies'
+        : null;
+      if (!kind) continue;
+      if (kind === 'load_comments') {
+        info.loaders++;
+        if (/\d/.test(label)) info.numbered++;
+      }
+      if (kind === 'load_comments' ? lastLoad === generation : acted.has(el)) {
+        info.repeated++;
+        continue;
+      }
+      const r = el.getBoundingClientRect();
+      if (!inView(el) || el.closest('[aria-disabled=true],:disabled') ||
+          !el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) {
+        info.blocked++;
+        continue;
+      }
+      choices.push({ kind, el });
+    }
+    if (info.busy) return;
+    for (const kind of ['show_original', 'expand_text', 'load_comments', 'load_replies']) {
+      const matches = choices.filter(choice => choice.kind === kind);
+      if (kind === 'load_comments' && matches.length > 1) return;
+      if (matches.length) return matches[0];
     }
     if (pane && inView(pane) && pane.scrollHeight > pane.scrollTop + pane.clientHeight + 2) {
       return { kind: 'scroll_comments', el: pane };
@@ -108,18 +158,25 @@ export function createPanelSession({ target, includeReplies }: { target: PostTar
   }
 
   let planned: ReturnType<typeof select>;
+  let diagnostics: Record<string, number | boolean>;
   return {
     arm, inspect,
+    isTranslation(id: string, text: string, marked: boolean) {
+      if (marked) translations.set(id, text);
+      return translations.get(id) === text;
+    },
     plan() {
+      diagnostics = { blocked: 1 };
       planned = select();
-      return planned?.kind;
+      return { kind: planned?.kind, diagnostics };
     },
     perform() {
       const next = select();
       if (!next || next.el !== planned?.el || next.kind !== planned.kind) return false;
       if (next.kind === 'scroll_comments') next.el.scrollBy({ top: next.el.clientHeight * 0.9, behavior: 'instant' });
       else {
-        acted.add(next.el);
+        if (next.kind === 'load_comments') lastLoad = generation;
+        else acted.add(next.el);
         next.el.click();
       }
       return true;

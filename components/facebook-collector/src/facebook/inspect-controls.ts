@@ -14,7 +14,7 @@ export function inspectControlClicks(target: PostTarget) {
     const name = value.trim().replace(/\s+/g, ' ').toLowerCase();
     if (!name) return 'none';
     if (/^(comment|comments|open comments|view comments|show comments)$/.test(name)) return name;
-    if (/^(view|show|see|load) (more|previous) comments$/.test(name)) return 'load_comment_label';
+    if (/^(view|show|see|load) (?:\d[\d,]* )?(more|previous) comments?$/.test(name)) return 'load_comment_label';
     if (/^(\d[\d,.]*[km]? comments?|comments? \(?\d[\d,.]*[km]?\)?|\d[\d,.]*[km]?)$/.test(name)) return 'count_label';
     return 'other';
   };

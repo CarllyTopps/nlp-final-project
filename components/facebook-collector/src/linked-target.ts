@@ -20,6 +20,9 @@ export function parseLinkedTarget(input: string): PostTarget | null {
   const sets = url.searchParams.getAll('set');
   const owners = url.searchParams.getAll('idorvanity');
   if (!sets.length && !owners.length) return target;
+  if (sets.length === 1 && /^a\.\d+$/.test(sets[0]) && !owners.length) {
+    return { ...target, url: target.url + '&set=' + sets[0] };
+  }
   if (sets.length !== 1 || !/^gm\.\d+$/.test(sets[0]) || owners.length !== 1 || !/^\d+$/.test(owners[0])) return null;
   return { ...target, url: target.url + '&set=' + sets[0] + '&idorvanity=' + owners[0] };
 }

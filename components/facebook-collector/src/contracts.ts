@@ -35,6 +35,8 @@ export type AccessSignal = 'login_route' | 'checkpoint_route' | 'http_401' | 'ht
 export interface CommentObservation {
   records: ObservedComment[];
   skipped: Record<CommentKind, number>;
+  // Internal only. A skipped identity can become usable after a panel action.
+  omissions?: { sourceId: string; kind: CommentKind; reason: 'translated' | 'truncated' | 'ambiguous' | 'sticker' | 'gif' | 'image' }[];
   top: CoverageState;
   replies: CoverageState;
 }

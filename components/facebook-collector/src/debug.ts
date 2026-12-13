@@ -12,6 +12,9 @@ export function reportResult(result: CollectionResult, debug?: DebugLog): Collec
     status: result.status,
     reason: result.issues[0]?.code ?? 'scope_complete',
     collected: result.coverage.collected,
+    ...(result.scope.includeReplies && result.status !== 'failed' && {
+      unlinkedReplies: result.comments.filter(c => c.kind === 'reply' && c.parentRef === null).length,
+    }),
   });
   return result;
 }

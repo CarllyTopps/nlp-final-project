@@ -100,7 +100,7 @@ export function findCommentControl({ target, includeReplies, acted, allowLoading
       && /^(?:\d[\d,.]*[km]? comments?|comments? \(?\d[\d,.]*[km]?\)?)$/i.test(name);
     const reelRailOpener = target.surface === 'reel' && /^comment, \d[\d,.]*[km]? comments?$/i.test(name);
     const kind = hasCommentName || hasReelCommentCount || reelRailOpener ? 'open_comments'
-      : /^(view|show|see|load) (more|previous) comments$/i.test(name) ? 'load_comments'
+      : /^(view|show|see|load) (?:\d[\d,]* )?(more|previous) comments?$/i.test(name) ? 'load_comments'
       : includeReplies && /^(view|show|see|load) (more replies|\d+ repl(?:y|ies)|replies)$/i.test(name) ? 'load_replies'
       : null;
     if (!kind) continue;
@@ -131,6 +131,13 @@ export function findCommentControl({ target, includeReplies, acted, allowLoading
     if (!scope || (postScope !== true && !reelPanel && !confirmedReelOpener)) {
       diagnostics.missingPostScope++;
       continue;
+    }
+    if (confirmedReelOpener) {
+      const rect = element.getBoundingClientRect();
+      if (!element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))) {
+        diagnostics.blockedOrDisabled++;
+        continue;
+      }
     }
     if (reelPanel) diagnostics.verifiedReelPanel++;
     if (confirmedReelOpener) diagnostics.verifiedReelOpener++;

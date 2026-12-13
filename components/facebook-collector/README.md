@@ -75,6 +75,32 @@ Leave the browser alone. Append `--include-replies` to expand eligible replies. 
 
 Use clean `https://www.facebook.com/share/p/…/` or `/share/v/…/` inputs without tracking parameters. A single credential-free HTTP redirect must lead to a supported Facebook post. `unresolved_share` indicates failed resolution, an unsupported destination or a redirect chain. Group routes accept `/groups/{owner}/permalink/{postId}/` and `/groups/{owner}/posts/{postId}/`. Group photos require both `set=gm.{postId}` and numeric `idorvanity` when supplying that context. See the [evidence and limitations](retrieval-evaluation.md) before relying on a result.
 
+Numeric album photo URLs with `set=a.{albumId}` retain their context. They can still fail thread verification if Facebook links the comments to an unrelated or unverified post ID. Watch inputs may use Reel comment permalinks with the exact same video ID.
+
+### Verify extraction and diagnose a stall
+
+Run the controlled cases offline from this directory. The fixture command uses local content even though the test URL is Facebook-shaped.
+
+```powershell
+node --test tests/accuracy.test.ts
+node src/cli.ts "https://www.facebook.com/reel/404" --fixture tests/fixtures/numbered-reel.html --rendered-fixture --linked-panel --progress --observation-ms 3000
+```
+
+Expect six text records, three excluded media items and partial status. For an authorized live comparison use the same dedicated profile as above. This example displays only diagnostics and a summary, keeping comment text off the console.
+
+```powershell
+$post = Read-Host 'Paste the approved Facebook post URL'
+$batch = node src/cli.ts "$post" --live --authorized-post "$post" --linked-panel --persistent-profile --progress --include-replies --observation-ms 45000 --max-actions 15 --max-records 100 | ConvertFrom-Json
+$batch | Select-Object status, coverage, issues | ConvertTo-Json -Depth 5
+```
+
+For the larger top-level test omit `--include-replies` and use `--max-actions 45 --max-records 150 --observation-ms 65000`. Keep the window untouched. Expansion, scrolling, showing originals and loading replies all spend actions. For live observations and their limits see the [accuracy evaluation](retrieval-evaluation.md#accuracy-and-larger-batches).
+
+- `extraction` reports the current recognized snapshot. The counts for `translated`, `truncated`, `ambiguous`, `sticker` (including avatars), `gif` and `image` can change as content loads. The final JSON counts unresolved skipped identities once.
+- `panel_scan` reports candidate count, eligible action, numbered loaders, blocked and repeated controls, loading state and remaining scroll pixels. `displayed` and `displayedTotal` describe a recognized UI counter. A value of -1 means unavailable. Do not use either as an eligible total.
+- `collection_stalled` means a recognized panel was idle with no eligible action for six seconds in live mode. A visible loading indicator suspends this early stop. A shorter observation deadline still wins. `more_comments_visible` and `displayed_count_gap` flag remaining evidence at a stall. Neither establishes how many additional records are retrievable.
+- `unsupported_media`, `translated_text`, `truncated_text` and `ambiguous_record` describe unresolved exclusions. `unlinkedReplies` in termination diagnostics counts replies that have no verified parent in the batch.
+
 ### Diagnose a live run
 
 Use the same authorized permalink with `--debug`.

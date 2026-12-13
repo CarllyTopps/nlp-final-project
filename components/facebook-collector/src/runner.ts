@@ -220,21 +220,31 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
   let sawThread = false;
   let previousDiagnostic = '';
   let previousControls = '';
+  let idleSince = 0;
+  let lastPanel = '';
+  let outstandingLoad = false;
+  let countGap = false;
   const provider: CollectionProvider = {
     checkTarget: () => (blockedNavigation() ?? checkPage(page.url(), target, includeReplies, fixture, debug, run?.linkedPanel))?.issues[0],
     async observe() {
       latest = adapter
         ? await page.evaluate(adapter.read, { adapter: adapter.layout, postId: target.id, includeReplies })
         : await page.evaluate(readFacebookThread, { target, includeReplies, panel });
-      if (debug) {
+      if (debug || (panel && progress)) {
+        const reasons = { ambiguous: 0, translated: 0, truncated: 0, sticker: 0, gif: 0, image: 0 };
+        for (const omission of latest.omissions ?? []) reasons[omission.reason]++;
         const fields = {
           state: latest.state,
           signal: latest.accessSignal ?? (latest.nonmodalPasswordBanner ? 'nonmodal_banner_password_field' : 'none'),
           recognizedRecords: latest.records.length,
           skippedCandidates: latest.skipped.top_level + latest.skipped.reply,
+          ...(panel && { phase: 'extraction', ...reasons }),
         };
         const signature = JSON.stringify(fields);
-        if (signature !== previousDiagnostic) debug('observation', fields);
+        if (signature !== previousDiagnostic) {
+          debug?.('observation', fields);
+          if (panel && progress !== debug) progress?.('observation', fields);
+        }
         previousDiagnostic = signature;
       }
       if (latest.state === 'access_denied') {
@@ -279,8 +289,23 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
       if (actions >= maxActions) return { stop: actionLimit };
       if (panel && sawThread) {
         if (latest?.state !== 'recognized') return {};
-        const kind = await panel.evaluate(session => session.plan());
-        if (!kind) return {};
+        const { kind, diagnostics } = await panel.evaluate(session => session.plan());
+        outstandingLoad = Number(diagnostics.loaders) > 0;
+        countGap = Number(diagnostics.displayed) >= 0 && Number(diagnostics.displayedTotal) > Number(diagnostics.displayed);
+        const scan = { phase: 'panel_scan', ...diagnostics, eligibleAction: kind ?? 'none', collected };
+        const signature = JSON.stringify(scan);
+        if (signature !== lastPanel) {
+          debug?.('observation', scan);
+          if (progress !== debug) progress?.('observation', scan);
+          lastPanel = signature;
+          idleSince = performance.now();
+        }
+        if (!kind) {
+          if (!diagnostics.busy && performance.now() - idleSince >= (fixture ? 600 : 6000)) {
+            return { stop: { code: 'collection_stalled', message: 'No new records or eligible comment controls appeared during the idle window. Coverage remains unverified.' } };
+          }
+          return {};
+        }
         return { action: { kind, perform: async () => {
           if (provider.checkTarget() || run?.signal?.aborted || !await panel.evaluate(session => session.perform())) {
             throw new Error('Changed panel');
@@ -300,16 +325,34 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
           if (panel && diagnostics.verifiedReelOpener) {
             await panel.evaluate((session, button) => session.arm(button as Element), next.element);
           }
-          await next.element.click({ timeout: Math.min(750, timeout) });
+          try {
+            const clickBudget = panel && next.kind === 'open_comments' ? 2500 : 750;
+            await next.element.click({ timeout: Math.min(clickBudget, timeout) });
+          } catch (error) {
+            const event = { phase: 'action_failed', kind: next.kind,
+              reason: error instanceof Error && error.name === 'TimeoutError' ? 'action_timeout' : 'element_unavailable' };
+            debug?.('observation', event);
+            if (progress !== debug) progress?.('observation', event);
+            throw error;
+          }
         } },
       } : {};
     };
   }
   try {
-    return await collectFromProvider(provider, target, options, {
+    const result = await collectFromProvider(provider, target, options, {
       pollMs: fixture ? 25 : 250,
       actionSettleMs: controls ? (fixture ? 100 : 750) : 0,
     }, run?.signal, progress, debug);
+    if (outstandingLoad && result.issues[0]?.code === 'collection_stalled') {
+      result.coverage.topLevel.state = 'incomplete';
+      result.issues.push({ code: 'more_comments_visible', message: 'A comment loading control remained in the panel when progress stopped.' });
+    }
+    if (countGap && result.issues[0]?.code === 'collection_stalled') {
+      result.issues.push({ code: 'displayed_count_gap', message: 'Facebook displayed fewer items than its counter total. The eligible count is unknown.' });
+    }
+    if (progress && progress !== debug) reportResult(result, progress);
+    return result;
   } finally {
     if (probe) {
       await probe.evaluate(handle => handle.stop()).catch(() => undefined);

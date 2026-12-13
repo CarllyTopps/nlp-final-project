@@ -84,6 +84,33 @@ export function readFacebookThread({ target, includeReplies, panel }: {
     return links.size === 1 ? links.values().next().value : undefined;
   };
 
+  // innerText omits inline emoji rendered as images. Accept only actual Unicode
+  // emoji sequences, never arbitrary alt descriptions or accessibility labels.
+  const emoji = new RegExp('^(?:\\p{RGI_Emoji})+$', 'v');
+  function readBody(body: HTMLElement): string {
+    if (!body.querySelector('img,button,[role="button"]')) return body.innerText;
+    let text = '';
+    function visit(node: Node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        text += node.textContent;
+        return;
+      }
+      if (!(node instanceof HTMLElement) || !visible(node) || node.matches('button,[role="button"]')) return;
+      if (node instanceof HTMLImageElement) {
+        if (emoji.test(node.alt)) text += node.alt;
+        return;
+      }
+      if (node.matches('br')) {
+        text += '\n';
+        return;
+      }
+      if (node !== body && node.matches('div,p') && text && !text.endsWith('\n')) text += '\n';
+      node.childNodes.forEach(visit);
+    }
+    visit(body);
+    return text;
+  }
+  snapshot.omissions = [];
   for (const record of (verified?.root ?? document).querySelectorAll(container)) {
     if (!visible(record) || !isComment(record)) continue;
     const id = evidence(record);
@@ -98,22 +125,42 @@ export function readFacebookThread({ target, includeReplies, panel }: {
     const parentId = kind === 'reply'
       ? (parentEvidence?.reply ?? parentEvidence?.comment ?? (id.reply ? id.comment : null)) : null;
 
+    const own = (el: Element) => visible(el) && closestComment(el) === record;
+    const label = (el: Element) => (el.ariaLabel || (el as HTMLElement).innerText || el.textContent || '').trim().replace(/\s+/g, ' ');
+    const controls = [...record.querySelectorAll('button,[role="button"],a')].filter(own);
+    const marked = controls.some(el => /^(see|show|view) original( text| comment)?( \([\p{L}\p{M} .-]+\))?$/iu.test(label(el)))
+      || [...record.querySelectorAll('[aria-label],span')].some(el => own(el) && !el.closest('[dir="auto"]')
+        && /^(automatically translated|translated by (facebook|meta)( ai)?|translated from [\p{L} -]+)$/iu.test(label(el)));
+    const collapsed = controls.some(el => /^(see more|show more)$/i.test(label(el)));
     const bodies = [...record.querySelectorAll<HTMLElement>('div[dir="auto"], span[dir="auto"]')]
       .filter(body => visible(body) && closestComment(body) === record
         && !body.closest('a, button, [role="button"], [role="toolbar"]')
-        && !body.querySelector('button, [role="button"], [role="article"], a[href*="comment_id"]')
-        && body.innerText.trim());
+        && !body.querySelector('[role="article"], a[href*="comment_id"]')
+        && ![...body.querySelectorAll('button,[role="button"]')].some(el => visible(el) && !/^(see|show) less$/i.test(label(el)))
+        && (body.innerText.trim() || [...body.querySelectorAll('img')].some(img => own(img) && emoji.test(img.alt))));
     const outerBodies = bodies.filter(body => !bodies.some(other => other !== body && other.contains(body)));
-    const collapsed = [...record.querySelectorAll('button, [role="button"]')].some(control =>
-      visible(control) && closestComment(control) === record
-      && /^(see more|show more)$/i.test((control.getAttribute('aria-label') ?? control.textContent ?? '').trim()));
+    const text = outerBodies.length === 1 ? readBody(outerBodies[0]) : '';
+    const translated = panel ? panel.isTranslation(sourceId, text, marked) : marked;
     const ownNestedParent = parentEvidence?.reply ?? parentEvidence?.comment;
-    if (collapsed || outerBodies.length !== 1 || sourceId === parentId
+    if (translated || collapsed || !text.trim() || sourceId === parentId
         || (id.reply && ownNestedParent && ownNestedParent !== id.comment)) {
+      let reason: NonNullable<Snapshot['omissions']>[number]['reason'] = 'ambiguous';
+      if (translated) reason = 'translated';
+      else if (collapsed) reason = 'truncated';
+      else if (!outerBodies.length) {
+        const media = [...record.querySelectorAll('img,[role="img"],video')].filter(el =>
+          own(el) && !el.closest('[role="toolbar"]') && (!el.closest('button,[role="button"]') || el.clientWidth >= 40)
+          && (!el.closest('a') || el.closest('a[href*="/photo"]')));
+        const descriptions = media.map(el => el.ariaLabel || el.getAttribute('alt') || '');
+        if (descriptions.some(t => /\b(sticker|avatar)\b/i.test(t))) reason = 'sticker';
+        else if (descriptions.some(t => /\bgif\b/i.test(t))) reason = 'gif';
+        else if (media.some(el => el.matches('img') && (el.closest('a[href*="/photo"]') || /^(photo|image)$/i.test(label(el))))) reason = 'image';
+      }
+      snapshot.omissions.push({ sourceId, kind, reason });
       snapshot.skipped[kind]++;
       continue;
     }
-    snapshot.records.push({ sourceId, parentId, kind, text: outerBodies[0].innerText });
+    snapshot.records.push({ sourceId, parentId, kind, text });
   }
   return snapshot;
 }

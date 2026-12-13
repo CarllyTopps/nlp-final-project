@@ -22,6 +22,7 @@ export class CommentBatch {
   private records = new Map<string, ObservedComment>();
   private duplicates = new Map<string, number>();
   private skipped = { top_level: 0, reply: 0 };
+  private omissions = new Map<string, NonNullable<CommentObservation['omissions']>[number]>();
   private limited = new Set<CommentKind>();
   private conflicts = new Set<CommentKind>();
   private latest?: CommentObservation;
@@ -35,10 +36,18 @@ export class CommentBatch {
 
   observe(snapshot: CommentObservation): void {
     this.latest = snapshot;
-    this.skipped.top_level = Math.max(this.skipped.top_level, snapshot.skipped.top_level);
-    this.skipped.reply = Math.max(this.skipped.reply, snapshot.skipped.reply);
+    if (snapshot.omissions) {
+      for (const item of snapshot.omissions) {
+        if (item.reason === 'translated') this.records.delete(item.sourceId);
+        if (!this.records.has(item.sourceId)) this.omissions.set(item.sourceId, item);
+      }
+    } else {
+      this.skipped.top_level = Math.max(this.skipped.top_level, snapshot.skipped.top_level);
+      this.skipped.reply = Math.max(this.skipped.reply, snapshot.skipped.reply);
+    }
     const seenHere = new Map<string, number>();
     for (const record of snapshot.records) {
+      this.omissions.delete(record.sourceId);
       const previous = this.records.get(record.sourceId);
       if (previous) {
         if (previous.text !== record.text || previous.parentId !== record.parentId || previous.kind !== record.kind) {
@@ -74,25 +83,36 @@ export class CommentBatch {
 
   finish(target: PostTarget, stop?: Issue): CollectionResult {
     const result = emptyResult(target, this.includeReplies);
+    const skipped = { ...this.skipped };
+    const reasons = new Set<string>();
+    for (const item of this.omissions.values()) {
+      skipped[item.kind]++;
+      reasons.add(item.reason);
+    }
     const refs = new Map([...this.records.keys()].map((sourceId, index) => [sourceId, `c${index + 1}`]));
     for (const [sourceId, record] of this.records) {
       const parentRef = record.kind === 'reply' && record.parentId ? refs.get(record.parentId) ?? null : null;
       result.comments.push({ commentRef: refs.get(sourceId)!, text: record.text, kind: record.kind, parentRef });
     }
     const state = (kind: CommentKind, observed: CoverageState): CoverageState =>
-      observed !== 'excluded' && (this.skipped[kind] || this.limited.has(kind) || this.conflicts.has(kind))
+      observed !== 'excluded' && (skipped[kind] || this.limited.has(kind) || this.conflicts.has(kind))
         ? 'incomplete' : observed;
     const replies = result.comments.filter(comment => comment.kind === 'reply').length;
     result.coverage = {
       collected: result.comments.length,
       reportedEligibleTotal: null,
       duplicatesSuppressed: [...this.duplicates.values()].reduce((sum, count) => sum + count, 0),
-      skippedCandidates: this.skipped.top_level + this.skipped.reply,
+      skippedCandidates: skipped.top_level + skipped.reply,
       topLevel: { state: state('top_level', this.latest?.top ?? 'unknown'), collected: result.comments.length - replies },
       replies: { state: state('reply', this.latest?.replies ?? 'excluded'), collected: replies },
     };
     if (stop) result.issues.push(stop);
-    if (result.coverage.skippedCandidates) {
+    if (reasons.has('translated')) result.issues.push({ code: 'translated_text', message: 'A translation was indicated and the original could not be confirmed.' });
+    if (reasons.has('truncated')) result.issues.push({ code: 'truncated_text', message: 'Some text remained collapsed.' });
+    if (['gif', 'sticker', 'image'].some(reason => reasons.has(reason))) {
+      result.issues.push({ code: 'unsupported_media', message: 'Media-only candidates were excluded from the text batch.' });
+    }
+    if (this.skipped.top_level || this.skipped.reply || reasons.has('ambiguous')) {
       result.issues.push({ code: 'ambiguous_record', message: 'Some rendered candidates had missing, ambiguous, or truncated text or identity.' });
     }
     if (this.conflicts.size) {

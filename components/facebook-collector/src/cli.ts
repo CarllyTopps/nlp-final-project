@@ -6,14 +6,16 @@ import { collectFixture, collectLive } from './runner.ts';
 import { terminalDebugLog } from './debug.ts';
 import { openLoginProfile } from './profile.ts';
 import type { CollectionResult } from './contracts.ts';
+import type { CollectionRun } from './runner.ts';
 
-async function run(): Promise<CollectionResult> {
+async function run(signal: AbortSignal): Promise<CollectionResult> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
       fixture: { type: 'string' },
       live: { type: 'boolean', default: false },
       debug: { type: 'boolean', default: false },
+      progress: { type: 'boolean', default: false },
       'persistent-profile': { type: 'boolean', default: false },
       'authorized-post': { type: 'string' },
       'include-replies': { type: 'boolean', default: false },
@@ -33,12 +35,13 @@ async function run(): Promise<CollectionResult> {
   const options = {
     includeReplies: values['include-replies'],
     observationMs: budget(values['observation-ms'], offlineDefaults.observationMs),
-    maxActions: budget(values['max-actions'], values.live ? 0 : offlineDefaults.maxActions),
+    maxActions: budget(values['max-actions'], offlineDefaults.maxActions),
     maxRecords: budget(values['max-records'], offlineDefaults.maxRecords),
   };
+  const control: CollectionRun = { signal, progress: values.progress ? terminalDebugLog : undefined };
   if (values.live) {
     return collectLive(positionals[0], values['authorized-post'] ?? '', options, values.debug ? terminalDebugLog : undefined,
-      values['persistent-profile']);
+      values['persistent-profile'], control);
   }
 
   const html = await readFile(values.fixture!, 'utf8').catch(() => null);
@@ -47,7 +50,7 @@ async function run(): Promise<CollectionResult> {
     result.issues.push({ code: 'fixture_unreadable', message: 'The local synthetic HTML file could not be read.' });
     return result;
   }
-  return collectFixture(positionals[0], html, options);
+  return collectFixture(positionals[0], html, options, 'synthetic', control);
 }
 
 if (process.argv.length === 3 && process.argv[2] === '--login') {
@@ -56,7 +59,9 @@ if (process.argv.length === 3 && process.argv[2] === '--login') {
     return false;
   }) ? 0 : 1;
 } else {
-  const result = await run().catch(() => {
+  const controller = new AbortController();
+  process.once('SIGINT', () => controller.abort());
+  const result = await run(controller.signal).catch(() => {
     const failure = emptyResult(null, false);
     failure.issues.push({ code: 'invalid_arguments', message: 'Check the post URL and collection mode options.' });
     return failure;

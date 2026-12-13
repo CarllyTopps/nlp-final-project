@@ -68,6 +68,10 @@ export class CommentBatch {
     return this.records.size === this.maxRecords;
   }
 
+  get collected(): number {
+    return this.records.size;
+  }
+
   finish(target: PostTarget, stop?: Issue): CollectionResult {
     const result = emptyResult(target, this.includeReplies);
     const refs = new Map([...this.records.keys()].map((sourceId, index) => [sourceId, `c${index + 1}`]));

@@ -1,0 +1,75 @@
+import type { PostTarget } from '../contracts.ts';
+
+export type CommentAction = 'open_comments' | 'load_comments' | 'load_replies';
+
+// Runs inside the browser. Return element identity and intent without performing
+// the action. The caller owns deadlines and native interaction.
+export function findCommentControl({ target, includeReplies, acted }: {
+  target: PostTarget; includeReplies: boolean; acted: Node[];
+}) {
+  const landmark = 'main, [role="main"], article, [role="article"], [role="dialog"]';
+  const thread = '[aria-label="Comments" i]:is(section, [role="region"], [role="dialog"])';
+  const visible = (element: Element) => element.getClientRects().length > 0
+    && getComputedStyle(element).visibility === 'visible' && !element.closest('[hidden], [inert], [aria-hidden="true"]');
+  const expected = new URL(target.url);
+  const postLink = (link: HTMLAnchorElement) => {
+    if (!URL.canParse(link.href)) return null;
+    const url = new URL(link.href);
+    if (url.protocol !== 'https:' || !['facebook.com', 'www.facebook.com'].includes(url.hostname)
+        || url.port || url.username || url.password
+        || url.searchParams.has('comment_id') || url.searchParams.has('reply_comment_id')) return null;
+    const path = url.pathname.replace(/\/$/, '');
+    const slugPermalink = /^\/(?:[\w.]+\/(?:posts|videos)\/|reel\/)[\w]+$/.test(path);
+    const queryPermalink = /^\/(?:photo(?:\.php)?|watch|video\.php|permalink\.php|story\.php)$/.test(path)
+      && ['fbid', 'v', 'story_fbid'].some(key => url.searchParams.has(key));
+    return slugPermalink || queryPermalink ? url : null;
+  };
+  const samePost = (url: URL) => {
+    if (url.pathname.replace(/\/$/, '') !== expected.pathname.replace(/\/$/, '')) return false;
+    return [...expected.searchParams].every(([key, value]) =>
+      url.searchParams.getAll(key).length === 1 && url.searchParams.get(key) === value);
+  };
+  const modal = [...document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]')].filter(visible);
+  const strongestScope = (element: Element) => {
+    for (let scope = element.closest(landmark); scope; scope = scope.parentElement?.closest(landmark) ?? null) {
+      if (!scope.matches(thread) && !/^(comment|reply) by\s/i.test(scope.getAttribute('aria-label') ?? '')) return scope;
+    }
+    return null;
+  };
+  const postScopes = new Map<Element, boolean>();
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+    if (!visible(link) || link.closest(thread)) continue;
+    const url = postLink(link);
+    const scope = url && strongestScope(link);
+    if (url && scope) postScopes.set(scope, postScopes.get(scope) !== false && samePost(url));
+  }
+  const candidates: { kind: CommentAction; element: HTMLElement }[] = [];
+  for (const element of document.querySelectorAll<HTMLElement>('button, [role="button"]')) {
+    if (!visible(element) || element.closest('a, form, [role="alert"]')
+        || element.matches(':disabled, [aria-disabled="true"]') || modal.some(dialog => !dialog.contains(element))) continue;
+    const name = (element.getAttribute('aria-label') ?? element.innerText).trim().replace(/\s+/g, ' ');
+    const scope = strongestScope(element);
+    if (!scope || postScopes.get(scope) !== true) continue;
+    const region = element.closest(thread);
+    if (!region && element.matches('[aria-expanded="false"][aria-controls]')
+        && /^(comments|open comments|view comments|show comments)$/i.test(name)) {
+      const controlled = document.getElementById(element.getAttribute('aria-controls')!);
+      if (controlled?.matches(thread) && scope.contains(controlled) && !visible(controlled)) {
+        candidates.push({ kind: 'open_comments', element });
+      }
+    } else if (region && scope.contains(region)) {
+      if (/^(view|show|see|load) (more|previous) comments$/i.test(name)) {
+        candidates.push({ kind: 'load_comments', element });
+      } else if (includeReplies && /^(view|show|see|load) (more replies|\d+ repl(?:y|ies)|replies)$/i.test(name)) {
+        candidates.push({ kind: 'load_replies', element });
+      }
+    }
+  }
+  for (const kind of ['open_comments', 'load_comments', 'load_replies'] as const) {
+    const matches = candidates.filter(candidate => candidate.kind === kind);
+    if (matches.length > 1 && kind !== 'load_replies') return null;
+    const next = matches.find(candidate => !acted.includes(candidate.element));
+    if (next) return next;
+  }
+  return null;
+}

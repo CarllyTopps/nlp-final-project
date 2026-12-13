@@ -37,16 +37,18 @@ npm run --silent collect -- --login
 
 Sign in through Facebook in the window, complete any normal verification, and close the window after sign-in finishes. The login command opens the browser for you and performs no collection. The browser keeps its profile under `$env:USERPROFILE\.civiclens\facebook-collector\chromium` on Windows, outside the checkout. Keep this directory local and out of Git, backups shared with others, and test artifacts. The collector neither exports browser state nor reads credentials. [Playwright persistent context](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context)
 
-After confirming that automated observation and the intended interactions are authorized for the exact post, run:
+After confirming permission for automated collection and the comment-opening and loading actions on the exact post, run from this directory:
 
 ```powershell
 $post = Read-Host 'Enter the authorized Facebook post URL'
-npm run --silent collect -- "$post" --live --authorized-post "$post" --persistent-profile --observation-ms 45000
+node src/cli.ts "$post" --live --authorized-post "$post" --persistent-profile --observation-ms 45000 --progress
 ```
 
 `--persistent-profile` reopens the dedicated profile. Omitting it starts a fresh session. `--authorized-post` records operator opt-in for the matching permalink. Stop on a login prompt, access check, rate limit, or off-target navigation. If the result is `login_required`, close any collector window, rerun `npm run --silent collect -- --login`, sign in normally, and retry the authorized post. Only one browser instance can use the profile at a time. [Playwright persistent context](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context)
 
-During collection, use permitted visible controls to load or expand comments. Set `--include-replies` if replies are within scope. The live action budget is zero. The default observation budget is 15 seconds and the record budget is 100. Use `--observation-ms` and `--max-records` to change them.
+The collector tries to open a closed comment panel and load comments using visible English controls scoped to a matching post permalink. It never guesses when opener or load controls are ambiguous. Set `--include-replies` to collect and expand supported replies when they are in scope. Defaults are 15 seconds, five control clicks, and 100 output records. Change them with `--observation-ms`, `--max-actions`, and `--max-records`. Use `--max-actions 0` to inspect content without automatic clicks.
+
+`--progress` writes sanitized collected counts and action names to stderr. To cancel, run `node src/cli.ts` directly as above and press **Ctrl+C** once. The collector stops scheduling actions and writes a `cancelled` result after any in-flight browser operation settles. A verified batch is returned as partial when available. In debug mode, close the inspection window to receive the JSON. Restriction or off-target evidence takes precedence and discards the batch.
 
 The current reader relies on English desktop comment labels, visible same-post comment permalinks, and an identifiable rendered text body. It omits ambiguous or collapsed bodies. Successful observations produce partial results with unknown eligible totals. If the reader cannot identify a thread, including an apparent empty thread, it reports a failure. Keep the JSON local and handle it under the [data handling guidelines](../../docs/security.md).
 
@@ -67,9 +69,13 @@ The terminal shows preflight, launch, navigation, observation, and termination o
 | `access_denied` | A checkpoint, HTTP 403, or a recognized access notice was detected. |
 | `rate_limited` | HTTP 429 or a recognized rate-limit notice was detected. |
 | `unrecognized_layout` | The reader could not verify a supported thread within the observation window. |
+| `action_limit` or `load_action_failed` | The click budget ran out or a verified control could not be activated. Verified records remain partial. |
+| `cancelled` | The operator ended the run. Verified records may be available. |
 | `possible_false_positive` | A password field looked potentially blocking without enough evidence to determine why. Collection stops for inspection. |
 
 A password form in an explicitly non-modal page banner can appear alongside a visible photo thread. The debug log identifies this signal separately. The reader still requires matching post and comment evidence and stops on confirmed or ambiguous gates. Debug mode uses the same authorization check and collection limits as a regular run.
+
+The automatic opening and incremental loading regression uses local Reel-shaped HTML. It verifies the action path, deduplication, reply scope, cancellation, and access stops. Facebook's live control markup and authenticated session persistence still need authorized validation. Missing or unscoped controls are skipped, and the collector cannot infer complete coverage or an eligible total from a stalled thread.
 
 ### Session management decision
 

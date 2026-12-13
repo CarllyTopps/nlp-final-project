@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { collectFixture } from '../src/runner.ts';
+import type { CollectionRun } from '../src/runner.ts';
+
+const post = 'https://www.facebook.com/reel/404';
+const record = (id: number, text: string, parent?: number) => `<article role="article" aria-label="${parent ? 'Reply' : 'Comment'} by Synthetic">
+  <div dir="auto">${text}</div><a href="/reel/404?comment_id=${parent ?? id}${parent ? `&amp;reply_comment_id=${id}` : ''}">1h</a>
+</article>`;
+const gate = '<div role="dialog" aria-label="Log in to Facebook"><input type="password"></div>';
+
+function fixture(afterLoad: string) {
+  return `<main>
+    <a href="/reel/404">Permalink</a>
+    <button aria-label="Comments" aria-controls="thread" aria-expanded="false">Open</button>
+    <section id="thread" aria-label="Comments" hidden>
+      ${record(1, 'First')}
+      <button id="load">View more comments</button>
+      <button id="replies">View 1 reply</button>
+    </section>
+  </main>
+  <script>
+    const thread = document.querySelector('#thread');
+    const open = document.querySelector('[aria-controls]');
+    open.onclick = () => { thread.hidden = false; open.setAttribute('aria-expanded', 'true'); };
+    const load = document.querySelector('#load');
+    load.onclick = () => { load.remove(); ${afterLoad} };
+    const replies = document.querySelector('#replies');
+    replies.onclick = () => { replies.remove(); thread.insertAdjacentHTML('beforeend', ${JSON.stringify(record(3, 'A reply', 1))}); };
+  </script>`;
+}
+
+function inspect(html: string, includeReplies = false, maxActions = 5, run?: CollectionRun) {
+  return collectFixture(post, html, { observationMs: 850, maxActions, includeReplies }, 'rendered-actions', run);
+}
+
+test('opens the Reel thread, accumulates incremental records, and enables replies only by request', async () => {
+  const html = fixture(`thread.insertAdjacentHTML('beforeend', ${JSON.stringify(record(1, 'First') + record(2, 'Second'))});`);
+  for (const includeReplies of [false, true]) {
+    const actions: string[] = [];
+    const counts: number[] = [];
+    const result = await inspect(html, includeReplies, 5, { progress: (_, fields) => {
+      if (typeof fields.action === 'string') actions.push(fields.action);
+      if (typeof fields.collected === 'number') counts.push(fields.collected);
+    } });
+    assert.deepEqual(actions, includeReplies ? ['open_comments', 'load_comments', 'load_replies'] : ['open_comments', 'load_comments']);
+    assert.ok(counts.includes(1));
+    assert.deepEqual(result.comments.map(record => record.text), includeReplies ? ['First', 'Second', 'A reply'] : ['First', 'Second']);
+    assert.equal(result.coverage.duplicatesSuppressed, 1);
+    assert.equal(result.coverage.reportedEligibleTotal, null);
+    assert.equal(result.status, 'partial');
+    if (includeReplies) assert.equal(result.comments.at(-1)?.parentRef, 'c1');
+  }
+});
+
+test('action limit and cancellation preserve trusted partial records', async () => {
+  const html = fixture('').replace('thread.hidden = false;', 'setTimeout(() => { thread.hidden = false; }, 180);');
+  const limited = await inspect(html, false, 1);
+  assert.equal(limited.issues[0].code, 'action_limit');
+  assert.deepEqual(limited.comments.map(record => record.text), ['First']);
+  const controller = new AbortController();
+  const actions: string[] = [];
+  const result = await inspect(html, false, 5, { signal: controller.signal, progress: (_, fields) => {
+    if (typeof fields.action === 'string') actions.push(fields.action);
+    if (fields.collected === 1) controller.abort();
+  } });
+  assert.deepEqual(actions, ['open_comments']);
+  assert.equal(result.issues[0].code, 'cancelled');
+  assert.equal(result.status, 'partial');
+  assert.equal(result.coverage.collected, 1);
+});
+
+test('discards observed records if loading displays a gate or changes the target', async () => {
+  for (const [action, code] of [
+    [`document.body.insertAdjacentHTML('beforeend', ${JSON.stringify(gate)});`, 'login_required'],
+    [`history.pushState({}, '', '/reel/999');`, 'post_mismatch'],
+  ]) {
+    const result = await inspect(fixture(action));
+    assert.equal(result.issues[0].code, code);
+    assert.deepEqual(result.comments, []);
+  }
+});
+
+test('unscoped and ambiguous comment controls are ignored', async () => {
+  for (const html of [
+    fixture('').replace('href="/reel/404"', 'href="/reel/999"'),
+    fixture('').replace('>Permalink</a>', '>Permalink</a><a href="/reel/999">Other post</a>'),
+    fixture('').replace('<section id="thread"', '<button aria-label="Comments" aria-controls="thread" aria-expanded="false">Duplicate</button><section id="thread"'),
+  ]) {
+    const result = await inspect(html);
+    assert.equal(result.issues[0].code, 'unrecognized_layout');
+  }
+});

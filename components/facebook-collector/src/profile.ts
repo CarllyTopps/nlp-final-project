@@ -8,7 +8,7 @@ const profileDirectory = join(homedir(), '.civiclens', 'facebook-collector', 'ch
 
 export async function launchCollectorProfile(directory = profileDirectory, headless = false) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  return chromium.launchPersistentContext(directory, { headless, chromiumSandbox: true, serviceWorkers: 'block' });
+  return chromium.launchPersistentContext(directory, { headless, chromiumSandbox: true, serviceWorkers: 'block', handleSIGINT: false });
 }
 
 export async function openLoginProfile(): Promise<boolean> {

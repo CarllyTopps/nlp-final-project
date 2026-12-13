@@ -89,6 +89,35 @@ test('loads an open Reel panel without a post link only when the panel verifies 
   }
 });
 
+test('opens a Reel comments dialog from a scoped icon button with an accessible name', async () => {
+  const html = `<main>
+    <a href="/reel/404">Permalink</a>
+    <span id="comment-label" hidden>Comment</span>
+    <button id="opener" type="button" aria-labelledby="comment-label" aria-haspopup="dialog">14</button>
+  </main>
+  <script>
+    document.querySelector('#opener').onclick = () => {
+      document.querySelector('main').insertAdjacentHTML('beforeend', ${JSON.stringify(
+        `<section role="dialog" aria-label="Comments">${record(1, 'First')}</section>`
+      )});
+    };
+  </script>`;
+  for (const [document, expected] of [
+    [html, ['First']],
+    [html.replace('aria-labelledby="comment-label"', 'title="Comment"').replace('>14</button>', '></button>'), ['First']],
+    [html.replace('aria-haspopup="dialog"', ''), []],
+    [html.replace('href="/reel/404"', 'href="/reel/999"'), []],
+    [html.replace('aria-haspopup="dialog"', 'aria-haspopup="dialog" aria-controls="elsewhere"'), []],
+  ] as const) {
+    const actions: string[] = [];
+    const result = await inspect(document, false, 5, { progress: (_, fields) => {
+      if (typeof fields.action === 'string') actions.push(fields.action);
+    } });
+    assert.deepEqual(result.comments.map(item => item.text), expected);
+    assert.deepEqual(actions, expected.length ? ['open_comments'] : []);
+  }
+});
+
 test('discards observed records if loading displays a gate or changes the target', async () => {
   for (const [action, code] of [
     [`document.body.insertAdjacentHTML('beforeend', ${JSON.stringify(gate)});`, 'login_required'],

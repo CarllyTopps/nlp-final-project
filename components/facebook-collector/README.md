@@ -81,6 +81,8 @@ If progress stays at `actions: 0`, look for `phase: "control_scan"` lines in `--
 
 For an already-open Reel panel, a recognized load control can also use same-Reel comment permalinks inside that panel as scope evidence. The `verifiedReelPanel` counter identifies this path. The collector rejects mixed-Reel evidence and respects conflicting outer post links. This fallback applies to loading comments after the panel opens. It does not identify an opener for a closed panel.
 
+For closed Reel panels, the collector also checks icon button names supplied through `aria-labelledby` or a fallback title. A scoped button named **Comment** or **Comments** can open an on-demand panel when it explicitly declares a dialog and the collector finds no open comments panel in the same scope. This case has synthetic regression coverage. Verify the opener on an authorized live Reel before relying on it.
+
 ### Session management decision
 
 The dedicated profile uses `launchPersistentContext` with Playwright's bundled Chromium. Both login and live collection open that same local profile. This keeps browser ownership and shutdown in the collector without opening a browser attachment endpoint. Playwright's `connectOverCDP` can attach to Chromium configured for debugging, with lower automation fidelity. Chrome 136 and later ignore the remote-debugging switches for its default data directory. Playwright's `connect` is for a compatible Playwright browser server. Neither attachment mode is needed for this workflow. [Playwright BrowserType](https://playwright.dev/docs/api/class-browsertype) · [Chrome remote-debugging changes](https://developer.chrome.com/blog/remote-debugging-port)

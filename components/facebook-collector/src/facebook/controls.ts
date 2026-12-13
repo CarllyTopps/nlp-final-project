@@ -75,8 +75,11 @@ export function findCommentControl({ target, includeReplies, acted }: {
   };
   for (const element of document.querySelectorAll<HTMLElement>('button, [role="button"]')) {
     if (!visible(element)) continue;
-    const name = (element.getAttribute('aria-label') ?? element.innerText).trim().replace(/\s+/g, ' ');
-    const kind = /^(comments|open comments|view comments|show comments)$/i.test(name) ? 'open_comments'
+    const linkedLabel = (element.getAttribute('aria-labelledby') ?? '').split(/\s+/)
+      .map(id => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(' ');
+    const name = (linkedLabel || element.getAttribute('aria-label')?.trim()
+      || element.innerText.trim() || element.getAttribute('title') || '').trim().replace(/\s+/g, ' ');
+    const kind = /^(comment|comments|open comments|view comments|show comments)$/i.test(name) ? 'open_comments'
       : /^(view|show|see|load) (more|previous) comments$/i.test(name) ? 'load_comments'
       : includeReplies && /^(view|show|see|load) (more replies|\d+ repl(?:y|ies)|replies)$/i.test(name) ? 'load_replies'
       : null;
@@ -101,9 +104,13 @@ export function findCommentControl({ target, includeReplies, acted }: {
     if (reelPanel) diagnostics.verifiedReelPanel++;
     const panelId = element.getAttribute('aria-controls');
     const controlled = panelId ? document.getElementById(panelId) : null;
+    const expanded = element.getAttribute('aria-expanded');
+    const opensNewDialog = kind === 'open_comments' && target.surface === 'reel'
+      && !element.hasAttribute('aria-controls') && element.getAttribute('aria-haspopup') === 'dialog'
+      && (expanded === null || expanded === 'false') && ![...scope.querySelectorAll(thread)].some(visible);
     const hasPanel = kind === 'open_comments'
-      ? !region && element.getAttribute('aria-expanded') === 'false'
-        && controlled?.matches(thread) && scope.contains(controlled) && !visible(controlled)
+      ? !region && (opensNewDialog || (expanded === 'false'
+        && controlled?.matches(thread) && scope.contains(controlled) && !visible(controlled)))
       : region && scope.contains(region);
     if (!hasPanel) {
       diagnostics.missingPanelEvidence++;

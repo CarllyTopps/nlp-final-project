@@ -3,9 +3,10 @@
     "target": "ES2022",
     "module": "NodeNext",
     "strict": true,
+    "jsx": "react-jsx",
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "types": ["chrome", "node"]
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts"]
+  "include": ["src/**/*.ts", "app/**/*.ts", "app/**/*.tsx", "tests/**/*.ts"]
 }

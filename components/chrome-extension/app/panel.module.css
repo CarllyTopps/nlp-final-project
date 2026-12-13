@@ -1,0 +1,28 @@
+* { box-sizing: border-box; }
+body { margin: 0; background: #f7f9f9; color: #162d32; font: 14px/1.45 system-ui, sans-serif; }
+main { max-width: 34rem; margin: auto; padding: 0 16px 18px; overflow-wrap: anywhere; }
+header, footer, summary, button, label:has(input[type=checkbox]) { display: flex; gap: 9px; align-items: center; }
+header { padding: 14px 0; font-size: 19px; color: #006a61; border-bottom: 1px solid #d2dddc; }
+header small, .label { margin-left: auto; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; font-weight: 650; }
+h1, h2 { margin: 18px 0 6px; font-size: 21px; line-height: 1.2; }
+p { margin: 8px 0 14px; color: #425b5f; }
+label { display: block; margin: 15px 0; font-weight: 600; }
+label:has(input[type=checkbox]) { align-items: flex-start; font-weight: 450; }
+input:not([type=checkbox]) { display: block; font: inherit; font-weight: 400; width: 100%; padding: 10px; margin-top: 5px; border: 1px solid #91a9a7; border-radius: 8px; }
+input[type=checkbox] { accent-color: #006a61; flex: none; margin: 2px 0; width: 16px; height: 16px; }
+details { background: white; border: 1px solid #d2dddc; border-radius: 9px; padding: 11px; margin: 12px 0; }
+summary { justify-content: space-between; cursor: pointer; font-weight: 600; }
+details[open] summary svg { transform: rotate(180deg); }
+button { justify-content: center; font: inherit; font-weight: 650; border: 0; border-radius: 9px; width: 100%; padding: 12px; background: #006a61; color: white; cursor: pointer; }
+button:hover { background: #004e48; }
+button:disabled { opacity: .6; }
+:focus-visible { outline: 3px solid #2382c6; outline-offset: 2px; }
+footer, small { color: #546c71; font-size: 12px; }
+footer { margin-top: 16px; }
+svg { flex-shrink: 0; }
+.stats { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(85px, 1fr)); margin: 14px 0; }
+.stats div { background: #e3f2ef; padding: 10px; font-size: 12px; border-radius: 8px; }
+strong { display: block; font-size: 16px; }
+.notice { padding: 10px; background: #fff1d6; color: #74420a; border-radius: 8px; }
+article { border-top: 1px solid #e1e6e6; padding-top: 8px; margin-top: 12px; }
+article p { white-space: pre-wrap; }

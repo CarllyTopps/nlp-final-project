@@ -9,6 +9,39 @@ Use synthetic responses from the [shared contracts](../../contracts/README.md) t
 
 Review the [interface specification](../../docs/interface.md) and [approved phase plan](../../docs/roadmap.md). The [product specification](../../docs/requirements.md#approved-extension-scope-and-proposed-research-behavior) defines MVP scope.
 
+## Native collector app (Phase 1)
+
+The standalone popup harness below stays available. Build the new application from this directory with Node 24+.
+
+```powershell
+npm ci
+npm run typecheck
+npm run build:app
+```
+
+1. In Chrome 120+ open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select **dist-app**. The separate **dist** directory is the snapshot harness. After rebuilding use Reload on the correct card.
+2. Open CivicLens from the toolbar in the Chrome profile where you normally access the authorized source. Paste a direct HTTPS Facebook post permalink. For now, supply the underlying permalink for a share. Verified share resolution is required before final MVP acceptance.
+3. Confirm automated collection and actions are permitted. Choose replies only if in scope. **Collection settings** defaults to a foreground tab, 45 seconds of observation, 15 actions and 100 records. The inactive-tab option is experimental. Adjust the test budgets up to 300 seconds, 500 actions and 2,000 records. Zero actions observes without clicking. These development limits can be revised after measurements.
+4. Choose **Collect comments** and grant optional site access if prompted. Leave the collection tab alone. A new tab uses the existing browser session. No additional Playwright runtime, cookie export or CivicLens login is needed. If Facebook requires authentication, stop and sign in through Facebook separately before retrying.
+5. Watch counts and elapsed time, cancel if needed, or reopen the panel for the same run. Inspect validated comment text, parent references, scope and stop reasons after collection. Results stay in trusted extension session storage until cleared, revoked or the session ends. **Clear results** removes the run before another post. The app performs no NLP analysis.
+
+### Diagnostics and safety
+
+- The approved tab opens at a canonical www.facebook.com permalink. The worker uses a temporary pair of declarative network rules for that tab's main document. Redirects, including benign alternate routes, can fail closed. The reader checks the navigation response, DOM access signals and thread identity. A changed target, access gate or unverifiable batch invalidates records.
+- The `alarms` permission provides a deadline if Chrome freezes a tab or suspends the worker. Navigation allows 15 seconds and the content run has a separate observation budget with a five-second handoff allowance. An interrupted document cannot resume. Retry in foreground after a timeout. Never retry through a restriction.
+- A recognized thread returns partial coverage. A stall or an action cap cannot establish a complete or empty thread. The payload guard rejects results above two million serialized UTF-16 code units rather than clipping comment bodies. Reduce the record limit on storage errors.
+- First observation is the time from worker start of the run to receipt of the first positive count. Elapsed time ends at finalization. Permissions, manual input and cleanup are outside that interval. See the [native evaluation](native-evaluation.md) for evidence and limitations.
+
+### Offline application checks
+
+```powershell
+npx playwright install chromium
+npm run test:app
+npm test
+```
+
+The native test drives the bundled panel page as an extension tab in disposable Chromium, declares the intercepted origin on the temporary test copy, and serves local fixtures offline. It never clicks controls in the target. The final command independently builds and tests the legacy harness. Exercise toolbar behavior and the optional permission prompt separately in installed Chrome.
+
 ## Collector test harness
 
 The unpacked Manifest V3 harness implements the approved [ADR 0003](../../docs/decisions/0003-authorized-collector-harness.md). It runs one snapshot of the operator's active Facebook post using the reusable TypeScript collector. The toolbar popup displays counts, coverage, and sanitized issue codes. The local batch uses the collector's version 1 contract and stays in memory. The popup does not display comment text or post identifiers.

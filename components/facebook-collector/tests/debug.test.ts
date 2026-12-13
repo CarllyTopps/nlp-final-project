@@ -36,7 +36,7 @@ test('debug preflight logs approved surface and stop reason without URLs or iden
     'https://www.facebook.com/photo/?fbid=34319', {}, (stage, fields) => events.push([stage, fields]));
   assert.equal(result.issues[0].code, 'authorization_required');
   assert.deepEqual(events, [
-    ['preflight', { surface: 'photo', authorized: false }],
+    ['preflight', { surface: 'photo', authorized: false, persistentProfile: false }],
     ['termination', { status: 'failed', reason: 'authorization_required', collected: 0 }],
   ]);
 });

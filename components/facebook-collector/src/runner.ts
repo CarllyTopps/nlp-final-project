@@ -1,5 +1,5 @@
 import { chromium } from 'playwright';
-import type { Browser, Page } from 'playwright';
+import type { Browser, BrowserContext, Page } from 'playwright';
 import { CommentBatch, failure } from './result.ts';
 import { offlineDefaults, parsePostUrl } from './contracts.ts';
 import type { CollectionOptions, CollectionResult, Issue, PostTarget } from './contracts.ts';
@@ -7,8 +7,9 @@ import { fixtureAdapterFor } from './facebook/adapter.ts';
 import type { BrowserAdapter } from './facebook/adapter.ts';
 import { readFacebookThread } from './facebook/rendered.ts';
 import { accessIssue, routeAccessSignal, statusAccessSignal } from './facebook/access.ts';
-import { finishBrowser, reportResult } from './debug.ts';
+import { finishBrowser, reportResult, waitForWindowClose } from './debug.ts';
 import type { DebugLog } from './debug.ts';
+import { launchCollectorProfile } from './profile.ts';
 
 export { parsePostUrl };
 
@@ -73,12 +74,13 @@ export async function collectFixture(url: string, html: string, overrides: Parti
   });
 }
 
-export async function collectLive(url: string, authorizedPost: string, overrides: Partial<CollectionOptions> = {}, debug?: DebugLog) {
+export async function collectLive(url: string, authorizedPost: string, overrides: Partial<CollectionOptions> = {},
+  debug?: DebugLog, persistentProfile = false) {
   const options = { ...offlineDefaults, maxActions: 0, ...overrides };
   const { includeReplies } = options;
   const target = parsePostUrl(url);
   const authorized = target !== null && parsePostUrl(authorizedPost)?.url === target.url;
-  debug?.('preflight', { surface: target?.surface ?? 'unknown', authorized });
+  debug?.('preflight', { surface: target?.surface ?? 'unknown', authorized, persistentProfile });
   if (!validOptions(options)) {
     return reportResult(failure(null, includeReplies === true, 'invalid_budget', 'Choose valid action, record, and observation budgets.'), debug);
   }
@@ -89,9 +91,7 @@ export async function collectLive(url: string, authorizedPost: string, overrides
   if (options.maxActions !== 0) {
     return reportResult(failure(null, includeReplies, 'live_actions_unsupported', 'Live collection currently observes only comments loaded through ordinary browser interaction.'), debug);
   }
-  return inBrowser(includeReplies, false, async browser => {
-    const context = await browser.newContext({ serviceWorkers: 'block' });
-    const page = await context.newPage();
+  const run = async (context: BrowserContext, page: Page) => {
     debug?.('navigation', { phase: 'opening_post', timeoutMs: 15_000 });
     let blockedNavigation: CollectionResult | undefined;
     await context.route('**/*', async route => {
@@ -123,7 +123,37 @@ export async function collectLive(url: string, authorizedPost: string, overrides
     if (!response.ok()) return failure(null, includeReplies, 'navigation_failed', 'Facebook did not return a usable post page.');
     const result = await observePage(page, target, options, undefined, false, () => blockedNavigation, debug);
     return blockedNavigation ?? result;
-  }, debug);
+  };
+  if (!persistentProfile) {
+    return inBrowser(includeReplies, false, async browser => {
+      const context = await browser.newContext({ serviceWorkers: 'block' });
+      return run(context, await context.newPage());
+    }, debug);
+  }
+
+  debug?.('launch', { headless: false, persistentProfile: true });
+  const context = await launchCollectorProfile().catch(() => null);
+  if (!context) {
+    return reportResult(failure(null, includeReplies, 'profile_unavailable',
+      'Could not open the dedicated profile. Close other collector windows and check the Chromium installation.'), debug);
+  }
+  try {
+    const page = context.pages()[0] ?? await context.newPage();
+    const result = await run(context, page).catch(() => page.isClosed()
+      ? failure(null, includeReplies, 'browser_closed', 'Chromium closed before the collector finished.')
+      : failure(null, includeReplies, 'browser_failure', 'The browser runner could not finish.'));
+    if (result.issues[0]?.code === 'login_required') {
+      result.issues[0].message += ' Reopen the dedicated profile with --login, sign in normally, and rerun collection.';
+    }
+    reportResult(result, debug);
+    if (debug && !page.isClosed()) {
+      debug('inspection', { reason: 'collection_stopped', action: 'Close the Chromium window to finish the command.' });
+      await waitForWindowClose(page);
+    }
+    return result;
+  } finally {
+    await context.close();
+  }
 }
 
 function checkPage(url: string, target: PostTarget, includeReplies: boolean, fixture: boolean, debug?: DebugLog): CollectionResult | undefined {

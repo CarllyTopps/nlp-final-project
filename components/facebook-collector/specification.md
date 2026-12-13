@@ -67,7 +67,7 @@ Offline defaults are 15 seconds of observation, five load actions, and 100 outpu
 
 ## Current browser behavior
 
-- The CLI requires an explicit canonical permalink match before opening a fresh headed Chromium session. The runner checks the active post before reading and before returning records. Detected access restrictions and off-target navigation discard the batch.
+- The CLI requires an explicit canonical permalink match before opening headed Chromium. An operator can reopen a dedicated persistent profile after signing in manually with the [separate login command](README.md#run-on-an-authorized-post). The runner checks the active post before reading and before returning records. Detected access restrictions and off-target navigation discard the batch. A login requirement ends the run so the operator can renew the session separately.
 - The DOM reader matches a visible English comment or reply label with a visible comment permalink for the same post. It accepts one unambiguous text body and resolves a reply to its observed parent when the available evidence agrees. The output remains the shared version 1 batch.
 - The browser runner polls for rendered changes during the observation budget. The operator loads more comments or expands text and replies through permitted visible controls. Automated load actions remain available in the synthetic runner only.
 - The current DOM reader cannot verify eligible totals, full coverage, or a genuinely empty thread from live page markup. Recognized results report partial coverage. If no thread can be verified, the run fails with a diagnostic. Locale, account access, post layouts, and deeper reply chains still need live evidence.

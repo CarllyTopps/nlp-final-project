@@ -16,14 +16,20 @@ export function reportResult(result: CollectionResult, debug?: DebugLog): Collec
   return result;
 }
 
+type InspectablePage = Pick<Page, 'isClosed'> & { once(event: 'close', listener: () => void): void };
+
+export async function waitForWindowClose(page: InspectablePage): Promise<void> {
+  if (!page.isClosed()) {
+    await new Promise<void>(resolve => page.once('close', () => resolve()));
+  }
+}
+
 export async function finishBrowser(browser: Pick<Browser, 'close'>, debug?: DebugLog,
-  page?: Pick<Page, 'isClosed'> & { once(event: 'close', listener: () => void): void }): Promise<void> {
+  page?: InspectablePage): Promise<void> {
   if (!debug) {
     await browser.close();
   } else if (page && !page.isClosed()) {
     debug('inspection', { reason: 'collection_stopped', action: 'Close the Chromium window to finish the command.' });
-    if (!page.isClosed()) {
-      await new Promise<void>(resolve => page.once('close', () => resolve()));
-    }
+    await waitForWindowClose(page);
   }
 }

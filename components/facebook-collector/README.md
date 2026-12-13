@@ -27,15 +27,26 @@ Replies are excluded by default. Set `--include-replies` to collect them, with p
 
 ## Run on an authorized post
 
-After confirming authorization for automated observation of a specific post and the permitted interactions, install headed Chromium and set `$post` to that permalink:
+From `components/facebook-collector`, install headed Chromium and open the collector's dedicated login window:
 
 ```powershell
 npm ci
 npx playwright install chromium
-npm run --silent collect -- "$post" --live --authorized-post "$post" --observation-ms 45000
+npm run --silent collect -- --login
 ```
 
-`--authorized-post` records the operator's opt-in for the matching permalink. Authorization must already be in place. The runner starts a fresh Chromium session and stops if it detects an access check, rate limit, or off-target navigation. While the window is open, use permitted visible controls to load or expand comments. Set `--include-replies` if replies are within scope. The live action budget is zero and automation of comment controls is unavailable in this increment. The default observation budget is 15 seconds and the record budget is 100. Use `--observation-ms` and `--max-records` to change them.
+Sign in through Facebook in the window, complete any normal verification, and close the window after sign-in finishes. The login command opens the browser for you and performs no collection. The browser keeps its profile under `$env:USERPROFILE\.civiclens\facebook-collector\chromium` on Windows, outside the checkout. Keep this directory local and out of Git, backups shared with others, and test artifacts. The collector neither exports browser state nor reads credentials. [Playwright persistent context](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context)
+
+After confirming that automated observation and the intended interactions are authorized for the exact post, run:
+
+```powershell
+$post = Read-Host 'Enter the authorized Facebook post URL'
+npm run --silent collect -- "$post" --live --authorized-post "$post" --persistent-profile --observation-ms 45000
+```
+
+`--persistent-profile` reopens the dedicated profile. Omitting it starts a fresh session. `--authorized-post` records operator opt-in for the matching permalink. Stop on a login prompt, access check, rate limit, or off-target navigation. If the result is `login_required`, close any collector window, rerun `npm run --silent collect -- --login`, sign in normally, and retry the authorized post. Only one browser instance can use the profile at a time. [Playwright persistent context](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context)
+
+During collection, use permitted visible controls to load or expand comments. Set `--include-replies` if replies are within scope. The live action budget is zero. The default observation budget is 15 seconds and the record budget is 100. Use `--observation-ms` and `--max-records` to change them.
 
 The current reader relies on English desktop comment labels, visible same-post comment permalinks, and an identifiable rendered text body. It omits ambiguous or collapsed bodies. Successful observations produce partial results with unknown eligible totals. If the reader cannot identify a thread, including an apparent empty thread, it reports a failure. Keep the JSON local and handle it under the [data handling guidelines](../../docs/security.md).
 
@@ -44,7 +55,7 @@ The current reader relies on English desktop comment labels, visible same-post c
 Use the same authorized permalink with `--debug`.
 
 ```powershell
-npm run --silent collect -- "$post" --live --authorized-post "$post" --debug
+npm run --silent collect -- "$post" --live --authorized-post "$post" --persistent-profile --debug
 ```
 
 The terminal shows preflight, launch, navigation, observation, and termination on stderr. Diagnostics include the post surface, main document HTTP status when available, classified signals, and counts. They omit URLs, identifiers, credentials, page text, and raw browser errors. Collection stops normally. If the Chromium window is still open, the CLI waits for you to close it before writing the JSON result to stdout and exiting. Preflight or launch failures may have no window to inspect.
@@ -52,9 +63,14 @@ The terminal shows preflight, launch, navigation, observation, and termination o
 | Termination reason | Interpretation |
 | --- | --- |
 | `login_required` | A login route, HTTP 401, or recognized credential prompt was detected. |
+| `profile_unavailable` | Close the login or collection window already using the dedicated profile. If it is closed, check that headed Chromium is installed and the profile directory is writable. |
 | `access_denied` | A checkpoint, HTTP 403, or a recognized access notice was detected. |
 | `rate_limited` | HTTP 429 or a recognized rate-limit notice was detected. |
 | `unrecognized_layout` | The reader could not verify a supported thread within the observation window. |
 | `possible_false_positive` | A password field looked potentially blocking without enough evidence to determine why. Collection stops for inspection. |
 
 A password form in an explicitly non-modal page banner can appear alongside a visible photo thread. The debug log identifies this signal separately. The reader still requires matching post and comment evidence and stops on confirmed or ambiguous gates. Debug mode uses the same authorization check and collection limits as a regular run.
+
+### Session management decision
+
+The dedicated profile uses `launchPersistentContext` with Playwright's bundled Chromium. Both login and live collection open that same local profile. This keeps browser ownership and shutdown in the collector without opening a browser attachment endpoint. Playwright's `connectOverCDP` can attach to Chromium configured for debugging, with lower automation fidelity. Chrome 136 and later ignore the remote-debugging switches for its default data directory. Playwright's `connect` is for a compatible Playwright browser server. Neither attachment mode is needed for this workflow. [Playwright BrowserType](https://playwright.dev/docs/api/class-browsertype) · [Chrome remote-debugging changes](https://developer.chrome.com/blog/remote-debugging-port)

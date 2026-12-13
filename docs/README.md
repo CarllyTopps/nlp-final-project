@@ -9,7 +9,7 @@
 | [Standalone Facebook collector](../components/facebook-collector/README.md) | Run offline regressions or an authorized browser collection and interpret coverage |
 | [Collector evaluation](../components/facebook-collector/retrieval-evaluation.md) | Review observed layouts, partial results and open accuracy checks |
 | [Structured retrieval study](../experiments/facebook-structured-retrieval.md) | Compare observed latency and alternatives to browser interaction |
-| [Native Chrome collector](../components/chrome-extension/README.md#native-collector-app-phase-1) | Build, install and test the Phase 1 application separately from the harness |
+| [Native Chrome collector](../components/chrome-extension/README.md#native-collector-app) | Build, install and test the native Manifest V3 application separately from the harness |
 | [Native evaluation](../components/chrome-extension/native-evaluation.md) | Compare the extension with the standalone runner and review remaining verification gaps |
 | [Roadmap](roadmap.md) | Find approval gates, sequencing, and checkpoints |
 | [Architecture decisions](decisions/README.md) | Review the layout decision and pending runtime choices |

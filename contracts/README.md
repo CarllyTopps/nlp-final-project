@@ -1,6 +1,6 @@
 # Shared data contracts and integration
 
-**Status:** Collection v1 and the Phase 1 extension handoff are approved. Future analysis and training details remain subject to research review.
+**Status:** Collection v1 and the native extension handoff (Phases 1 and 2) are approved. Future analysis and training details remain subject to research review.
 
 | Interface | Producer → consumer | Draft minimum |
 | --- | --- | --- |

@@ -1,6 +1,6 @@
 # ADR 0005 — Native Manifest V3 collection
 
-**Approved. Phase 1 implemented for direct links.** See [observed behavior](../../components/chrome-extension/native-evaluation.md). This selects browser-side collection under [ADR 0002](0002-runtime-placement.md). Model placement stays open.
+**Approved. Phases 1 and 2 implemented for direct links, supported share links, album photo verification and default inactive-tab collection.** See [observed behavior](../../components/chrome-extension/native-evaluation.md). This selects browser-side collection under [ADR 0002](0002-runtime-placement.md). Model placement stays open.
 
 ## Decision
 

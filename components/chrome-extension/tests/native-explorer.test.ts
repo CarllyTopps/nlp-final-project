@@ -135,13 +135,23 @@ test('Phase 3 Comment Explorer handles 500 comments, search, filters, expansion,
       const afterLoadMore = await panel.locator('article').count();
       assert.ok(afterLoadMore >= 80 && afterLoadMore < 500, `Expected chunked growth between 80 and 499, got ${afterLoadMore}`);
 
-      // Expandable long comment c1.
+      // Expandable long comment c1 — expansion state and scroll/window persist across tab switches.
       const c1 = panel.locator('#comment-c1');
       assert.doesNotMatch(await c1.innerText(), /pedestrian lane markings/);
       await c1.getByRole('button', { name: 'Show more' }).click();
       assert.match(await c1.innerText(), /pedestrian lane markings/);
-      await c1.getByRole('button', { name: 'Show less' }).click();
-      assert.doesNotMatch(await c1.innerText(), /pedestrian lane markings/);
+      await panel.evaluate(() => {
+        const scroller = document.querySelector('main');
+        if (scroller) scroller.scrollTop = 420;
+      });
+      await panel.getByRole('tab', { name: 'Overview' }).click();
+      await panel.getByRole('tab', { name: /Comments/ }).click();
+      assert.equal(await panel.locator('article').count(), afterLoadMore);
+      assert.match(await panel.locator('#comment-c1').innerText(), /pedestrian lane markings/);
+      const restoredScroll = await panel.evaluate(() => document.querySelector('main')?.scrollTop ?? 0);
+      assert.ok(restoredScroll >= 350, `Expected preserved scrollTop >= 350, got ${restoredScroll}`);
+      await panel.locator('#comment-c1').getByRole('button', { name: 'Show less' }).click();
+      assert.doesNotMatch(await panel.locator('#comment-c1').innerText(), /pedestrian lane markings/);
 
       // Search comment text.
       const search = panel.getByRole('searchbox', { name: 'Search comments' });

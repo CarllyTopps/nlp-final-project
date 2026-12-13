@@ -1,21 +1,31 @@
-import React, { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { CornerDownRight, Search, X } from 'lucide-react';
+import React, { memo, useDeferredValue, useEffect, useMemo, useRef } from 'react';
+import { CornerDownRight, Search, Tag, X } from 'lucide-react';
 import type { CommentRecord } from '../../facebook-collector/src/contracts.ts';
+import type {
+  AnalysisResult,
+  CommentClassification,
+  DiscoveredTopic,
+} from './analysis-contract.ts';
 import {
   filterIndexedComments,
   needsExpansion,
   truncateComment,
   type CommentIndex,
   type KindFilter,
+  type LabelFilter,
 } from './view-model.ts';
 import styles from './panel.module.css';
 
-const CHUNK_SIZE = 40;
+export const CHUNK_SIZE = 40;
 
 const CommentRow = memo(function CommentRow({
   comment,
   replyCount,
   hasParentInBatch,
+  classification,
+  analysisComplete,
+  confidenceCalibrated,
+  isDemo,
   expanded,
   highlighted,
   onToggleExpand,
@@ -24,6 +34,10 @@ const CommentRow = memo(function CommentRow({
   comment: CommentRecord;
   replyCount: number;
   hasParentInBatch: boolean;
+  classification: CommentClassification | undefined;
+  analysisComplete: boolean;
+  confidenceCalibrated: boolean;
+  isDemo: boolean;
   expanded: boolean;
   highlighted: boolean;
   onToggleExpand: (ref: string) => void;
@@ -40,6 +54,27 @@ const CommentRow = memo(function CommentRow({
     >
       <div className={styles.commentMeta}>
         <span className={styles.refTag}>{comment.commentRef}</span>
+        {classification ? (
+          <span
+            className={classification.label === 'actionable' ? styles.actionableTag : styles.otherTag}
+          >
+            {classification.label === 'actionable' ? 'Actionable' : 'Other'}
+          </span>
+        ) : analysisComplete ? (
+          <span className={styles.excludedTag}>Excluded from NLP</span>
+        ) : null}
+        {classification?.confidence !== undefined && (
+          <span
+            className={styles.scoreTag}
+            title={confidenceCalibrated
+              ? 'Calibrated model confidence'
+              : 'Uncalibrated score (not a calibrated probability)'}
+          >
+            {confidenceCalibrated
+              ? `Conf ${(classification.confidence * 100).toFixed(0)}%`
+              : `${isDemo ? 'Demo' : 'Uncalibrated'} score ${classification.confidence.toFixed(2)}`}
+          </span>
+        )}
         <span className={comment.kind === 'reply' ? styles.replyTag : styles.topTag}>
           {comment.kind === 'reply' ? 'Reply' : 'Top-level'}
         </span>
@@ -83,34 +118,60 @@ export function CommentsTab({
   includeReplies,
   topLevelCount,
   repliesCount,
+  analysis,
+  classifications,
   query,
   kind,
+  labelFilter,
+  activeTopic,
+  expandedRefs,
+  visibleCount,
+  highlightedRef,
+  pendingJumpRef,
+  scrollRootRef,
   onQueryChange,
   onKindChange,
+  onLabelFilterChange,
+  onClearTopicFilter,
+  onToggleExpand,
+  onVisibleCountChange,
+  onJumpToParent,
+  onFinishJump,
 }: {
   index: CommentIndex;
   includeReplies: boolean;
   topLevelCount: number;
   repliesCount: number;
+  analysis: AnalysisResult;
+  classifications: Map<string, CommentClassification>;
   query: string;
   kind: KindFilter;
+  labelFilter: LabelFilter;
+  activeTopic: DiscoveredTopic | null;
+  expandedRefs: ReadonlySet<string>;
+  visibleCount: number;
+  highlightedRef: string | null;
+  pendingJumpRef: string | null;
+  scrollRootRef: React.RefObject<HTMLDivElement | null>;
   onQueryChange: (next: string) => void;
   onKindChange: (next: KindFilter) => void;
+  onLabelFilterChange: (next: LabelFilter) => void;
+  onClearTopicFilter: () => void;
+  onToggleExpand: (ref: string) => void;
+  onVisibleCountChange: (updater: (prev: number) => number) => void;
+  onJumpToParent: (parentRef: string) => void;
+  onFinishJump: (ref: string) => void;
 }) {
   const deferredQuery = useDeferredValue(query);
-  const filtered = useMemo(
-    () => filterIndexedComments(index, deferredQuery, kind),
-    [index, deferredQuery, kind],
+  const topicRefs = useMemo(
+    () => (activeTopic ? new Set(activeTopic.commentRefs) : null),
+    [activeTopic],
   );
-  const [visibleCount, setVisibleCount] = useState(CHUNK_SIZE);
-  const [expandedRefs, setExpandedRefs] = useState<ReadonlySet<string>>(() => new Set());
-  const [highlightedRef, setHighlightedRef] = useState<string | null>(null);
-  const [pendingJumpRef, setPendingJumpRef] = useState<string | null>(null);
+  const filtered = useMemo(
+    () => filterIndexedComments(index, deferredQuery, kind, labelFilter, classifications, topicRefs),
+    [index, deferredQuery, kind, labelFilter, classifications, topicRefs],
+  );
   const sentinelRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    setVisibleCount(CHUNK_SIZE);
-  }, [deferredQuery, kind, index]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -119,54 +180,47 @@ export function CommentsTab({
     const observer = new IntersectionObserver(
       entries => {
         if (entries.some(entry => entry.isIntersecting)) {
-          setVisibleCount(prev => Math.min(filtered.length, prev + CHUNK_SIZE));
+          onVisibleCountChange(prev => Math.min(filtered.length, prev + CHUNK_SIZE));
         }
       },
-      { rootMargin: '220px 0px' },
+      { root: scrollRootRef.current, rootMargin: '220px 0px' },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [visibleCount, filtered.length]);
+  }, [visibleCount, filtered.length, scrollRootRef, onVisibleCountChange]);
 
   useEffect(() => {
     if (!pendingJumpRef) return;
     const targetIdx = filtered.findIndex(item => item.comment.commentRef === pendingJumpRef);
     if (targetIdx === -1) return;
     if (targetIdx >= visibleCount) {
-      setVisibleCount(Math.min(filtered.length, targetIdx + 10));
+      onVisibleCountChange(() => Math.min(filtered.length, targetIdx + 10));
       return;
     }
     const el = document.getElementById(`comment-${pendingJumpRef}`);
     if (el) {
       el.scrollIntoView({ block: 'center', behavior: 'smooth' });
       el.focus({ preventScroll: true });
-      setHighlightedRef(pendingJumpRef);
-      setPendingJumpRef(null);
+      onFinishJump(pendingJumpRef);
     }
-  }, [pendingJumpRef, filtered, visibleCount]);
-
-  function toggleExpand(ref: string) {
-    setExpandedRefs(prev => {
-      const next = new Set(prev);
-      if (next.has(ref)) next.delete(ref);
-      else next.add(ref);
-      return next;
-    });
-  }
-
-  function jumpToParent(parentRef: string) {
-    const inFiltered = filtered.some(item => item.comment.commentRef === parentRef);
-    if (!inFiltered) {
-      if (query) onQueryChange('');
-      if (kind !== 'all') onKindChange('all');
-    }
-    setPendingJumpRef(parentRef);
-  }
+  }, [pendingJumpRef, filtered, visibleCount, onVisibleCountChange, onFinishJump]);
 
   const total = index.items.length;
   const shown = filtered.slice(0, visibleCount);
   const remaining = filtered.length - shown.length;
-  const hasFilters = query.trim().length > 0 || kind !== 'all';
+  const analysisComplete = analysis.status === 'complete';
+  const unanalyzedCount = analysis.counts.excludedByScope + analysis.counts.unprocessed;
+  const hasFilters = query.trim().length > 0
+    || kind !== 'all'
+    || labelFilter !== 'all'
+    || activeTopic !== null;
+
+  function resetAllFilters() {
+    onQueryChange('');
+    onKindChange('all');
+    onLabelFilterChange('all');
+    onClearTopicFilter();
+  }
 
   if (total === 0) {
     return (
@@ -205,6 +259,45 @@ export function CommentsTab({
           )}
         </label>
 
+        {analysisComplete && (
+          <div className={styles.filterGroup} role="group" aria-label="Filter by classification">
+            <button
+              type="button"
+              className={`${styles.filterPill} ${labelFilter === 'all' ? styles.filterActive : ''}`}
+              aria-pressed={labelFilter === 'all'}
+              onClick={() => onLabelFilterChange('all')}
+            >
+              All labels ({total})
+            </button>
+            <button
+              type="button"
+              className={`${styles.filterPill} ${labelFilter === 'actionable' ? styles.filterActive : ''}`}
+              aria-pressed={labelFilter === 'actionable'}
+              onClick={() => onLabelFilterChange('actionable')}
+            >
+              Actionable ({analysis.counts.actionable})
+            </button>
+            <button
+              type="button"
+              className={`${styles.filterPill} ${labelFilter === 'other' ? styles.filterActive : ''}`}
+              aria-pressed={labelFilter === 'other'}
+              onClick={() => onLabelFilterChange('other')}
+            >
+              Other ({analysis.counts.other})
+            </button>
+            {unanalyzedCount > 0 && (
+              <button
+                type="button"
+                className={`${styles.filterPill} ${labelFilter === 'unanalyzed' ? styles.filterActive : ''}`}
+                aria-pressed={labelFilter === 'unanalyzed'}
+                onClick={() => onLabelFilterChange('unanalyzed')}
+              >
+                Unanalyzed ({unanalyzedCount})
+              </button>
+            )}
+          </div>
+        )}
+
         <div className={styles.filterGroup} role="group" aria-label="Filter by comment type">
           <button
             type="button"
@@ -234,19 +327,27 @@ export function CommentsTab({
           </button>
         </div>
 
+        {activeTopic && (
+          <div className={styles.activeTopicChip} role="status">
+            <Tag size={13} aria-hidden="true" />
+            <span>Topic: {activeTopic.label}</span>
+            <button
+              type="button"
+              className={styles.clearTopicBtn}
+              aria-label="Clear topic filter"
+              onClick={onClearTopicFilter}
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
         <div className={styles.countBar} role="status" aria-live="polite">
           <span>
             Showing {filtered.length} of {total} {total === 1 ? 'comment' : 'comments'}
           </span>
           {hasFilters && (
-            <button
-              type="button"
-              className={styles.linkBtn}
-              onClick={() => {
-                onQueryChange('');
-                onKindChange('all');
-              }}
-            >
+            <button type="button" className={styles.linkBtn} onClick={resetAllFilters}>
               Reset filters
             </button>
           )}
@@ -260,14 +361,7 @@ export function CommentsTab({
             No collected comments match your current search or filter. Run-level statistics remain
             unchanged.
           </p>
-          <button
-            type="button"
-            className={styles.secondaryBtn}
-            onClick={() => {
-              onQueryChange('');
-              onKindChange('all');
-            }}
-          >
+          <button type="button" className={styles.secondaryBtn} onClick={resetAllFilters}>
             Reset filters
           </button>
         </div>
@@ -279,10 +373,14 @@ export function CommentsTab({
               comment={comment}
               replyCount={index.replyCounts.get(comment.commentRef) ?? 0}
               hasParentInBatch={Boolean(comment.parentRef && index.byRef.has(comment.parentRef))}
+              classification={classifications.get(comment.commentRef)}
+              analysisComplete={analysisComplete}
+              confidenceCalibrated={analysis.capabilities.confidenceCalibrated}
+              isDemo={analysis.source === 'synthetic_demo'}
               expanded={expandedRefs.has(comment.commentRef)}
               highlighted={highlightedRef === comment.commentRef}
-              onToggleExpand={toggleExpand}
-              onJumpToParent={jumpToParent}
+              onToggleExpand={onToggleExpand}
+              onJumpToParent={onJumpToParent}
             />
           ))}
           {remaining > 0 && (
@@ -290,7 +388,7 @@ export function CommentsTab({
               <button
                 type="button"
                 className={styles.secondaryBtn}
-                onClick={() => setVisibleCount(prev => Math.min(filtered.length, prev + CHUNK_SIZE))}
+                onClick={() => onVisibleCountChange(prev => Math.min(filtered.length, prev + CHUNK_SIZE))}
               >
                 Show next {Math.min(CHUNK_SIZE, remaining)} ({remaining} remaining)
               </button>

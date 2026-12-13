@@ -1,17 +1,35 @@
 /// <reference types="vite/client" />
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ScanText, ShieldCheck } from 'lucide-react';
+import {
+  failedAnalysis,
+  unavailableAnalysis,
+  validateAnalysisResult,
+  type AnalysisRequest,
+  type AnalysisResult,
+} from './analysis-contract.ts';
+import { createMockAnalysisProvider } from './mock-analysis.ts';
 import type { Run } from './protocol.ts';
-import { CommentsTab } from './CommentsTab.tsx';
+import { getSyntheticFixture } from './synthetic-fixtures.ts';
+import { CHUNK_SIZE, CommentsTab } from './CommentsTab.tsx';
 import { OverviewTab } from './OverviewTab.tsx';
-import { AnalyzeForm, FailedView, RunningView, SourceBar } from './RunStates.tsx';
+import {
+  AnalyzeForm,
+  AnalyzingView,
+  DemoBanner,
+  FailedView,
+  RunningView,
+  SourceBar,
+} from './RunStates.tsx';
 import { TopicsTab } from './TopicsTab.tsx';
 import {
+  buildClassificationMap,
   indexComments,
   summarizeOutcome,
   type ExplorerTab,
   type KindFilter,
+  type LabelFilter,
 } from './view-model.ts';
 import styles from './panel.module.css';
 
@@ -20,6 +38,8 @@ const TABS: readonly { id: ExplorerTab; label: string }[] = [
   { id: 'comments', label: 'Comments' },
   { id: 'topics', label: 'Topics' },
 ];
+
+const mockProvider = createMockAnalysisProvider(260);
 
 function useRun() {
   const [run, setRun] = useState<Run>();
@@ -44,49 +64,210 @@ function useRun() {
   return run;
 }
 
+interface DemoSession {
+  fixtureId: string;
+  title: string;
+  run: Run;
+  includeRepliesInAnalysis: boolean;
+  stage: 'analyzing' | 'ready';
+  analysis: AnalysisResult | null;
+}
+
 function App() {
-  const run = useRun();
+  const liveRun = useRun();
+  const [demo, setDemo] = useState<DemoSession | null>(null);
+  const demoAbortRef = useRef<AbortController | null>(null);
+
   const [error, setError] = useState('');
   const [tab, setTab] = useState<ExplorerTab>('overview');
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<KindFilter>('all');
+  const [labelFilter, setLabelFilter] = useState<LabelFilter>('all');
+  const [topicFilterId, setTopicFilterId] = useState<string | null>(null);
+  const [focusedTopicId, setFocusedTopicId] = useState<string | null>(null);
+
+  // Preserved across Overview <-> Comments <-> Topics switches within a run.
+  const [expandedRefs, setExpandedRefs] = useState<ReadonlySet<string>>(() => new Set());
+  const [visibleCount, setVisibleCount] = useState(CHUNK_SIZE);
+  const [highlightedRef, setHighlightedRef] = useState<string | null>(null);
+  const [pendingJumpRef, setPendingJumpRef] = useState<string | null>(null);
+
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
   const scrollPositions = useRef<Record<ExplorerTab, number>>({
     overview: 0,
     comments: 0,
     topics: 0,
   });
+  const skipNextScrollRestore = useRef(false);
 
-  // Reset explorer state whenever a new run begins or session clears.
-  const runId = run?.id;
+  // Live session takes precedence over synthetic demo if a live run starts.
+  useEffect(() => {
+    if (liveRun && demo) {
+      demoAbortRef.current?.abort();
+      setDemo(null);
+    }
+  }, [liveRun, demo]);
+
+  const activeRun = liveRun ?? demo?.run;
+  const isDemo = !liveRun && demo !== null;
+  const activeRunId = activeRun?.id;
+
+  // Reset explorer state only when the active run changes or clears.
   useEffect(() => {
     setTab('overview');
     setQuery('');
     setKind('all');
+    setLabelFilter('all');
+    setTopicFilterId(null);
+    setFocusedTopicId(null);
+    setExpandedRefs(new Set());
+    setVisibleCount(CHUNK_SIZE);
+    setHighlightedRef(null);
+    setPendingJumpRef(null);
     scrollPositions.current = { overview: 0, comments: 0, topics: 0 };
-  }, [runId]);
+  }, [activeRunId]);
+
+  // Reset chunk window when active filter criteria change (not on tab switches).
+  useEffect(() => {
+    setVisibleCount(CHUNK_SIZE);
+  }, [query, kind, labelFilter, topicFilterId]);
+
+  // Restore saved scroll position after the target tab renders its preserved DOM height.
+  useLayoutEffect(() => {
+    if (!scrollAreaRef.current) return;
+    if (skipNextScrollRestore.current) {
+      skipNextScrollRestore.current = false;
+      return;
+    }
+    scrollAreaRef.current.scrollTop = scrollPositions.current[tab] ?? 0;
+  }, [tab]);
+
+  const runSyntheticAnalysis = useCallback(
+    (fixtureId: string, includeRepliesInAnalysis: boolean) => {
+      const spec = getSyntheticFixture(fixtureId);
+      if (!spec || !spec.run.result) return;
+      demoAbortRef.current?.abort();
+      const controller = new AbortController();
+      demoAbortRef.current = controller;
+      setError('');
+      setDemo({
+        fixtureId: spec.id,
+        title: spec.title,
+        run: spec.run,
+        includeRepliesInAnalysis,
+        stage: 'analyzing',
+        analysis: null,
+      });
+
+      const request: AnalysisRequest = {
+        schemaVersion: 1,
+        batch: spec.run.result,
+        scope: { includeRepliesInAnalysis },
+        fixtureId: spec.id,
+      };
+      void mockProvider.analyze(request, controller.signal).then(result => {
+        if (controller.signal.aborted) return;
+        const invalid = validateAnalysisResult(result, request);
+        const safe = invalid
+          ? failedAnalysis(request, 'synthetic_demo', 'mock-v1-fixture', 'invalid_analysis', invalid)
+          : result;
+        setDemo(prev => (prev && prev.fixtureId === spec.id
+          ? { ...prev, stage: 'ready', analysis: safe }
+          : prev));
+      }).catch(err => {
+        if (controller.signal.aborted || err?.name === 'AbortError') return;
+        setDemo(prev => (prev && prev.fixtureId === spec.id
+          ? {
+              ...prev,
+              stage: 'ready',
+              analysis: failedAnalysis(
+                request,
+                'synthetic_demo',
+                'mock-v1-fixture',
+                'analysis_error',
+                'The mock analysis provider stopped unexpectedly.',
+              ),
+            }
+          : prev));
+      });
+    },
+    [],
+  );
+
+  const exitDemo = useCallback(() => {
+    demoAbortRef.current?.abort();
+    setDemo(null);
+    setError('');
+  }, []);
 
   const outcome = useMemo(
-    () => (run?.result ? summarizeOutcome(run) : null),
-    [run],
+    () => (activeRun?.result ? summarizeOutcome(activeRun) : null),
+    [activeRun],
   );
   const commentIndex = useMemo(
-    () => indexComments(run?.result?.comments ?? []),
-    [run?.result?.comments],
+    () => indexComments(activeRun?.result?.comments ?? []),
+    [activeRun?.result?.comments],
   );
 
-  function switchTab(next: ExplorerTab) {
-    if (next === tab) return;
+  // Live Facebook runs ALWAYS use unavailableAnalysis (never mock/simulated labels).
+  const analysis: AnalysisResult | null = useMemo(() => {
+    if (!activeRun?.result || activeRun.result.status === 'failed') return null;
+    if (isDemo) return demo?.analysis ?? null;
+    return unavailableAnalysis({
+      schemaVersion: 1,
+      batch: activeRun.result,
+      scope: { includeRepliesInAnalysis: false },
+    });
+  }, [activeRun?.result, isDemo, demo?.analysis]);
+
+  const classifications = useMemo(
+    () => buildClassificationMap(analysis),
+    [analysis],
+  );
+
+  const activeTopic = useMemo(() => {
+    if (!topicFilterId || !analysis || analysis.topics.status !== 'available') return null;
+    return analysis.topics.items.find(t => t.topicId === topicFilterId) ?? null;
+  }, [topicFilterId, analysis]);
+
+  const switchTab = useCallback((next: ExplorerTab, skipRestore = false) => {
     if (scrollAreaRef.current) {
       scrollPositions.current[tab] = scrollAreaRef.current.scrollTop;
     }
+    if (skipRestore) skipNextScrollRestore.current = true;
     setTab(next);
-    requestAnimationFrame(() => {
-      if (scrollAreaRef.current) {
-        scrollAreaRef.current.scrollTop = scrollPositions.current[next] ?? 0;
-      }
+  }, [tab]);
+
+  const handleToggleExpand = useCallback((ref: string) => {
+    setExpandedRefs(prev => {
+      const next = new Set(prev);
+      if (next.has(ref)) next.delete(ref);
+      else next.add(ref);
+      return next;
     });
-  }
+  }, []);
+
+  const handleJumpToComment = useCallback((targetRef: string) => {
+    setQuery('');
+    setKind('all');
+    setLabelFilter('all');
+    setTopicFilterId(null);
+    setPendingJumpRef(targetRef);
+    switchTab('comments', true);
+  }, [switchTab]);
+
+  const handleJumpToParent = useCallback((parentRef: string) => {
+    setQuery('');
+    setKind('all');
+    setLabelFilter('all');
+    setTopicFilterId(null);
+    setPendingJumpRef(parentRef);
+  }, []);
+
+  const handleFinishJump = useCallback((ref: string) => {
+    setHighlightedRef(ref);
+    setPendingJumpRef(null);
+  }, []);
 
   function handleTabKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     const currentIndex = TABS.findIndex(item => item.id === tab);
@@ -104,12 +285,13 @@ function App() {
 
   async function command(type: 'cancel' | 'clear') {
     setError('');
-    const ok = await chrome.runtime.sendMessage({ type, id: run?.id }).catch(() => false);
+    const ok = await chrome.runtime.sendMessage({ type, id: liveRun?.id }).catch(() => false);
     if (!ok) setError('The run changed. Reopen the panel to see its current state.');
   }
 
-  const hasResult = Boolean(run?.result && outcome);
-  const showExplorerTabs = Boolean(hasResult && run!.result!.status !== 'failed');
+  const analyzingDemo = isDemo && demo?.stage === 'analyzing';
+  const hasResult = Boolean(activeRun?.result && outcome && !analyzingDemo);
+  const showExplorerTabs = Boolean(hasResult && activeRun!.result!.status !== 'failed' && analysis);
 
   return (
     <div className={styles.shell}>
@@ -119,15 +301,34 @@ function App() {
           <b>CivicLens</b>
         </div>
         <small className={styles.headerMeta}>
-          {showExplorerTabs ? 'Comment Explorer' : 'Collector'}
+          {isDemo ? 'Synthetic Demo' : showExplorerTabs ? 'Comment Explorer' : 'Collector'}
         </small>
       </header>
 
-      {hasResult && run && outcome && (
-        <SourceBar run={run} outcome={outcome} onClear={() => command('clear')} />
+      {isDemo && demo && (
+        <DemoBanner
+          title={demo.title}
+          hasCollectedReplies={(demo.run.result?.coverage.replies.collected ?? 0) > 0}
+          includeRepliesInAnalysis={demo.includeRepliesInAnalysis}
+          onToggleRepliesInAnalysis={next => {
+            setTopicFilterId(null);
+            setLabelFilter('all');
+            runSyntheticAnalysis(demo.fixtureId, next);
+          }}
+          onExitDemo={exitDemo}
+        />
       )}
 
-      {showExplorerTabs && run?.result && (
+      {hasResult && activeRun && outcome && (
+        <SourceBar
+          run={activeRun}
+          outcome={outcome}
+          isDemo={isDemo}
+          onClear={() => (isDemo ? exitDemo() : void command('clear'))}
+        />
+      )}
+
+      {showExplorerTabs && activeRun?.result && analysis && (
         <nav className={styles.tabBar} aria-label="Results sections">
           <div role="tablist" className={styles.tabList} onKeyDown={handleTabKeyDown}>
             {TABS.map(item => {
@@ -146,7 +347,10 @@ function App() {
                 >
                   {item.label}
                   {item.id === 'comments' && (
-                    <span className={styles.tabCount}>{run.result!.coverage.collected}</span>
+                    <span className={styles.tabCount}>{activeRun.result!.coverage.collected}</span>
+                  )}
+                  {item.id === 'topics' && analysis.topics.status === 'available' && (
+                    <span className={styles.tabCount}>{analysis.topics.items.length}</span>
                   )}
                 </button>
               );
@@ -156,17 +360,31 @@ function App() {
       )}
 
       <main ref={scrollAreaRef} className={styles.scrollArea}>
-        {!run && <AnalyzeForm onError={setError} />}
-
-        {run && !run.result && (
-          <RunningView run={run} onCancel={() => command('cancel')} />
+        {!activeRun && (
+          <AnalyzeForm
+            onError={setError}
+            onStartDemo={(fixtureId, includeReplies) => runSyntheticAnalysis(fixtureId, includeReplies)}
+          />
         )}
 
-        {hasResult && run?.result && outcome && run.result.status === 'failed' && (
-          <FailedView outcome={outcome} onClear={() => command('clear')} />
+        {liveRun && !liveRun.result && (
+          <RunningView run={liveRun} onCancel={() => void command('cancel')} />
         )}
 
-        {showExplorerTabs && run?.result && outcome && (
+        {analyzingDemo && demo && (
+          <AnalyzingView
+            collectedCount={demo.run.collected}
+            isDemo={true}
+            title={demo.title}
+            onCancel={exitDemo}
+          />
+        )}
+
+        {hasResult && activeRun?.result && outcome && activeRun.result.status === 'failed' && (
+          <FailedView outcome={outcome} onClear={() => void command('clear')} />
+        )}
+
+        {showExplorerTabs && activeRun?.result && outcome && analysis && (
           <div
             id={`panel-${tab}`}
             role="tabpanel"
@@ -175,32 +393,83 @@ function App() {
           >
             {tab === 'overview' && (
               <OverviewTab
-                run={run}
+                run={activeRun}
                 outcome={outcome}
-                analysis={null}
+                analysis={analysis}
                 unlinkedReplies={commentIndex.unlinkedReplies}
-                onOpenComments={() => switchTab('comments')}
+                onOpenComments={() => {
+                  setLabelFilter('all');
+                  setTopicFilterId(null);
+                  switchTab('comments');
+                }}
+                onOpenActionableComments={() => {
+                  setLabelFilter('actionable');
+                  setTopicFilterId(null);
+                  switchTab('comments', true);
+                }}
                 onOpenTopics={() => switchTab('topics')}
-                onAnalyzeAnother={() => command('clear')}
+                onSelectTopic={topicId => {
+                  setFocusedTopicId(topicId);
+                  switchTab('topics', true);
+                }}
+                onRetryAnalysis={isDemo && demo
+                  ? () => runSyntheticAnalysis(demo.fixtureId, demo.includeRepliesInAnalysis)
+                  : undefined}
+                onAnalyzeAnother={() => (isDemo ? exitDemo() : void command('clear'))}
               />
             )}
             {tab === 'comments' && (
               <CommentsTab
                 index={commentIndex}
-                includeReplies={run.options.includeReplies}
-                topLevelCount={run.result.coverage.topLevel.collected}
-                repliesCount={run.result.coverage.replies.collected}
+                includeReplies={activeRun.options.includeReplies}
+                topLevelCount={activeRun.result.coverage.topLevel.collected}
+                repliesCount={activeRun.result.coverage.replies.collected}
+                analysis={analysis}
+                classifications={classifications}
                 query={query}
                 kind={kind}
+                labelFilter={labelFilter}
+                activeTopic={activeTopic}
+                expandedRefs={expandedRefs}
+                visibleCount={visibleCount}
+                highlightedRef={highlightedRef}
+                pendingJumpRef={pendingJumpRef}
+                scrollRootRef={scrollAreaRef}
                 onQueryChange={setQuery}
                 onKindChange={setKind}
+                onLabelFilterChange={setLabelFilter}
+                onClearTopicFilter={() => setTopicFilterId(null)}
+                onToggleExpand={handleToggleExpand}
+                onVisibleCountChange={setVisibleCount}
+                onJumpToParent={handleJumpToParent}
+                onFinishJump={handleFinishJump}
               />
             )}
             {tab === 'topics' && (
               <TopicsTab
-                collectedCount={run.result.coverage.collected}
-                analysis={null}
-                onOpenComments={() => switchTab('comments')}
+                collectedCount={activeRun.result.coverage.collected}
+                analysis={analysis}
+                commentIndex={commentIndex}
+                focusedTopicId={focusedTopicId}
+                onOpenComments={() => {
+                  setLabelFilter('all');
+                  setTopicFilterId(null);
+                  switchTab('comments');
+                }}
+                onOpenActionableComments={() => {
+                  setLabelFilter('actionable');
+                  setTopicFilterId(null);
+                  switchTab('comments', true);
+                }}
+                onFilterByTopic={topicId => {
+                  setLabelFilter('actionable');
+                  setTopicFilterId(topicId);
+                  switchTab('comments', true);
+                }}
+                onJumpToComment={handleJumpToComment}
+                onRetryAnalysis={isDemo && demo
+                  ? () => runSyntheticAnalysis(demo.fixtureId, demo.includeRepliesInAnalysis)
+                  : undefined}
               />
             )}
           </div>
@@ -215,7 +484,11 @@ function App() {
 
       <footer className={styles.appFooter}>
         <ShieldCheck size={15} aria-hidden="true" />
-        <span>Local session only · Background tab closes when finished</span>
+        <span>
+          {isDemo
+            ? 'Synthetic demo mode · No live Facebook data is modified or classified'
+            : 'Local session only · Background tab closes when finished'}
+        </span>
       </footer>
     </div>
   );

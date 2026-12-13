@@ -1,31 +1,14 @@
 import type { CommentRecord, Issue, Surface } from '../../facebook-collector/src/contracts.ts';
+import type { AnalysisResult, CommentClassification } from './analysis-contract.ts';
 import type { Run } from './protocol.ts';
 
 export type ExplorerTab = 'overview' | 'comments' | 'topics';
 export type KindFilter = 'all' | 'top_level' | 'reply';
+export type LabelFilter = 'all' | 'actionable' | 'other' | 'unanalyzed';
 
-// Contract-aligned placeholder for Phase 4 synthetic demos and Phase 6 NLP integration.
-// Live Facebook runs always keep analysis === null until an approved engine is connected.
-export interface AnalysisTopic {
-  topicId: string;
-  label: string;
-  keywords: string[];
-  commentRefs: string[];
-}
-
-export interface AnalysisSnapshot {
-  source: 'model' | 'synthetic_demo';
-  modelVersion: string;
-  analyzed: number;
-  actionable: number;
-  other: number;
-  labels: Record<string, 'actionable' | 'other'>;
-  topics: {
-    status: 'available' | 'insufficient_input' | 'failed';
-    reason?: string;
-    items: AnalysisTopic[];
-    unassignedCount: number;
-  };
+export function formatPercent(rate: number | null): string {
+  if (rate === null || !Number.isFinite(rate)) return 'Unavailable';
+  return (rate * 100).toFixed(1) + '%';
 }
 
 export const actionLabels: Record<string, string> = {
@@ -286,16 +269,39 @@ export function indexComments(comments: CommentRecord[]): CommentIndex {
   return { items, byRef, replyCounts, unlinkedReplies };
 }
 
+export function buildClassificationMap(
+  analysis: AnalysisResult | null,
+): Map<string, CommentClassification> {
+  const map = new Map<string, CommentClassification>();
+  if (!analysis || analysis.status !== 'complete') return map;
+  for (const item of analysis.classifications) {
+    map.set(item.commentRef, item);
+  }
+  return map;
+}
+
 export function filterIndexedComments(
   index: CommentIndex,
   query: string,
   kind: KindFilter,
+  labelFilter: LabelFilter = 'all',
+  classifications?: Map<string, CommentClassification>,
+  topicRefs?: ReadonlySet<string> | null,
 ): IndexedComment[] {
   const needle = query.trim().toLowerCase();
-  if (!needle && kind === 'all') return index.items;
+  if (!needle && kind === 'all' && labelFilter === 'all' && !topicRefs) return index.items;
   const out: IndexedComment[] = [];
   for (const item of index.items) {
     if (kind !== 'all' && item.comment.kind !== kind) continue;
+    if (topicRefs && !topicRefs.has(item.comment.commentRef)) continue;
+    if (labelFilter !== 'all' && classifications) {
+      const cls = classifications.get(item.comment.commentRef);
+      if (labelFilter === 'unanalyzed') {
+        if (cls) continue;
+      } else if (cls?.label !== labelFilter) {
+        continue;
+      }
+    }
     if (needle && !item.lowerText.includes(needle) && item.lowerRef !== needle) continue;
     out.push(item);
   }

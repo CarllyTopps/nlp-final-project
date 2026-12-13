@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ExternalLink,
+  FlaskConical,
   Info,
   Loader2,
   RotateCcw,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { cleanShare, parseLinkedTarget } from '../../facebook-collector/src/linked-target.ts';
 import { host, limits, shareGrant, type Run } from './protocol.ts';
+import { syntheticFixtures } from './synthetic-fixtures.ts';
 import {
   actionLabels,
   formatSeconds,
@@ -22,9 +24,17 @@ import {
 } from './view-model.ts';
 import styles from './panel.module.css';
 
-export function AnalyzeForm({ onError }: { onError: (message: string) => void }) {
+export function AnalyzeForm({
+  onError,
+  onStartDemo,
+}: {
+  onError: (message: string) => void;
+  onStartDemo: (fixtureId: string, includeRepliesInAnalysis: boolean) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [manual, setManual] = useState(false);
+  const [showDemo, setShowDemo] = useState(false);
+  const [demoIncludeReplies, setDemoIncludeReplies] = useState(false);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -69,89 +79,142 @@ export function AnalyzeForm({ onError }: { onError: (message: string) => void })
   }
 
   return (
-    <form className={styles.form} onSubmit={submit}>
-      <h1>Analyze a Facebook post</h1>
-      <p className={styles.subtitle}>
-        Collect eligible comments in an inactive background tab using your current Chrome session.
-      </p>
-      <label className={styles.field}>
-        Facebook post URL
-        <input type="url" name="url" required placeholder="https://www.facebook.com/…" />
-      </label>
-      <label className={styles.checkbox}>
-        <input type="checkbox" name="replies" />
-        <span>Include replies when available</span>
-      </label>
-      <details className={styles.disclosure}>
-        <summary>
-          Advanced settings <ChevronDown size={16} aria-hidden="true" />
-        </summary>
-        <div className={styles.disclosureBody}>
-          <label className={styles.checkbox}>
-            <input type="checkbox" name="foreground" />
-            <span>Open in foreground for troubleshooting</span>
-          </label>
-          <label className={styles.checkbox}>
-            <input
-              type="checkbox"
-              name="manual"
-              checked={manual}
-              onChange={e => setManual(e.target.checked)}
-            />
-            <span>Set custom limits</span>
-          </label>
-          {manual ? (
-            <div className={styles.limitGrid}>
-              <label className={styles.field}>
-                Seconds
-                <input
-                  name="seconds"
-                  type="number"
-                  min="1"
-                  max={limits.observationMs / 1000}
-                  required
-                  defaultValue="45"
-                />
-              </label>
-              <label className={styles.field}>
-                Actions
-                <input
-                  name="actions"
-                  type="number"
-                  min="0"
-                  max={limits.maxActions}
-                  required
-                  defaultValue="15"
-                />
-              </label>
-              <label className={styles.field}>
-                Records
-                <input
-                  name="records"
-                  type="number"
-                  min="1"
-                  max={limits.maxRecords}
-                  required
-                  defaultValue="100"
-                />
-              </label>
-            </div>
-          ) : (
+    <div className={styles.stack}>
+      <form className={styles.form} onSubmit={submit}>
+        <h1>Analyze a Facebook post</h1>
+        <p className={styles.subtitle}>
+          Collect eligible comments in an inactive background tab using your current Chrome session.
+        </p>
+        <label className={styles.field}>
+          Facebook post URL
+          <input type="url" name="url" required placeholder="https://www.facebook.com/…" />
+        </label>
+        <label className={styles.checkbox}>
+          <input type="checkbox" name="replies" />
+          <span>Include replies when available</span>
+        </label>
+        <details className={styles.disclosure}>
+          <summary>
+            Advanced settings <ChevronDown size={16} aria-hidden="true" />
+          </summary>
+          <div className={styles.disclosureBody}>
+            <label className={styles.checkbox}>
+              <input type="checkbox" name="foreground" />
+              <span>Open in foreground for troubleshooting</span>
+            </label>
+            <label className={styles.checkbox}>
+              <input
+                type="checkbox"
+                name="manual"
+                checked={manual}
+                onChange={e => setManual(e.target.checked)}
+              />
+              <span>Set custom limits</span>
+            </label>
+            {manual ? (
+              <div className={styles.limitGrid}>
+                <label className={styles.field}>
+                  Seconds
+                  <input
+                    name="seconds"
+                    type="number"
+                    min="1"
+                    max={limits.observationMs / 1000}
+                    required
+                    defaultValue="45"
+                  />
+                </label>
+                <label className={styles.field}>
+                  Actions
+                  <input
+                    name="actions"
+                    type="number"
+                    min="0"
+                    max={limits.maxActions}
+                    required
+                    defaultValue="15"
+                  />
+                </label>
+                <label className={styles.field}>
+                  Records
+                  <input
+                    name="records"
+                    type="number"
+                    min="1"
+                    max={limits.maxRecords}
+                    required
+                    defaultValue="100"
+                  />
+                </label>
+              </div>
+            ) : (
+              <p className={styles.muted}>
+                Automatic · Stops on stalls or safety limits of {limits.observationMs / 1000} s,{' '}
+                {limits.maxActions} actions, or {limits.maxRecords} records.
+              </p>
+            )}
+          </div>
+        </details>
+        <p className={styles.consent}>
+          By clicking Analyze, you confirm permission to open this link and its destination and
+          automatically load the selected comments.
+        </p>
+        <button className={styles.primaryBtn} disabled={busy}>
+          {busy ? 'Preparing…' : 'Analyze'} <ArrowRight size={17} aria-hidden="true" />
+        </button>
+      </form>
+
+      <section className={styles.demoSection} aria-label="Synthetic demonstration mode">
+        <button
+          type="button"
+          className={styles.demoToggleBtn}
+          aria-expanded={showDemo}
+          onClick={() => setShowDemo(prev => !prev)}
+        >
+          <span className={styles.demoToggleLeft}>
+            <FlaskConical size={16} aria-hidden="true" />
+            <span>Synthetic demonstration mode</span>
+          </span>
+          <ChevronDown
+            size={16}
+            className={showDemo ? styles.rotated : undefined}
+            aria-hidden="true"
+          />
+        </button>
+        {showDemo && (
+          <div className={styles.demoPanel}>
             <p className={styles.muted}>
-              Automatic · Stops on stalls or safety limits of {limits.observationMs / 1000} s,{' '}
-              {limits.maxActions} actions, or {limits.maxRecords} records.
+              Preview classification, statistics, and topic views using predetermined synthetic
+              Filipino, English, and Taglish comments. Never applied to live Facebook data.
             </p>
-          )}
-        </div>
-      </details>
-      <p className={styles.consent}>
-        By clicking Analyze, you confirm permission to open this link and its destination and
-        automatically load the selected comments.
-      </p>
-      <button className={styles.primaryBtn} disabled={busy}>
-        {busy ? 'Preparing…' : 'Analyze'} <ArrowRight size={17} aria-hidden="true" />
-      </button>
-    </form>
+            <label className={styles.checkbox}>
+              <input
+                type="checkbox"
+                checked={demoIncludeReplies}
+                onChange={e => setDemoIncludeReplies(e.target.checked)}
+              />
+              <span>Include replies in synthetic NLP analysis (default off)</span>
+            </label>
+            <div className={styles.fixtureList}>
+              {syntheticFixtures.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={styles.fixtureBtn}
+                  onClick={() => onStartDemo(item.id, demoIncludeReplies)}
+                >
+                  <div className={styles.rowBetween}>
+                    <strong className={styles.fixtureTitle}>{item.title}</strong>
+                    <span className={styles.demoTag}>{item.stateTag}</span>
+                  </div>
+                  <span className={styles.muted}>{item.subtitle}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
   );
 }
 
@@ -218,13 +281,86 @@ export function RunningView({
   );
 }
 
+export function AnalyzingView({
+  collectedCount,
+  isDemo,
+  title,
+  onCancel,
+}: {
+  collectedCount: number;
+  isDemo: boolean;
+  title: string;
+  onCancel: () => void;
+}) {
+  return (
+    <section className={styles.card} aria-live="polite">
+      <div className={styles.rowBetween}>
+        <span className={isDemo ? styles.demoTag : styles.chip}>
+          {isDemo ? 'Synthetic demo' : 'NLP analysis'}
+        </span>
+        <Loader2 size={16} className={styles.spin} aria-hidden="true" />
+      </div>
+      <h1 className={styles.statusTitle}>Analyzing comments…</h1>
+      <p role="status" className={styles.subtitle}>
+        {isDemo
+          ? `Running predetermined mock analysis for "${title}" (${collectedCount} synthetic comments).`
+          : `Running classification and topic modeling on ${collectedCount} collected comments.`}
+      </p>
+      <button type="button" className={styles.secondaryBtn} onClick={onCancel}>
+        Cancel analysis
+      </button>
+    </section>
+  );
+}
+
+export function DemoBanner({
+  title,
+  hasCollectedReplies,
+  includeRepliesInAnalysis,
+  onToggleRepliesInAnalysis,
+  onExitDemo,
+}: {
+  title: string;
+  hasCollectedReplies: boolean;
+  includeRepliesInAnalysis: boolean;
+  onToggleRepliesInAnalysis: (next: boolean) => void;
+  onExitDemo: () => void;
+}) {
+  return (
+    <div className={styles.demoBanner} role="region" aria-label="Synthetic demonstration notice">
+      <div className={styles.demoBannerTop}>
+        <div className={styles.demoBannerTitle}>
+          <FlaskConical size={14} aria-hidden="true" />
+          <strong>Synthetic demo</strong>
+          <span>· Simulated NLP ({title})</span>
+        </div>
+        <button type="button" className={styles.demoExitBtn} onClick={onExitDemo}>
+          Exit demo
+        </button>
+      </div>
+      {hasCollectedReplies && (
+        <label className={styles.demoScopeToggle}>
+          <input
+            type="checkbox"
+            checked={includeRepliesInAnalysis}
+            onChange={e => onToggleRepliesInAnalysis(e.target.checked)}
+          />
+          <span>Include collected replies in demo NLP analysis</span>
+        </label>
+      )}
+    </div>
+  );
+}
+
 export function SourceBar({
   run,
   outcome,
+  isDemo,
   onClear,
 }: {
   run: Run;
   outcome: OutcomeSummary;
+  isDemo: boolean;
   onClear: () => void;
 }) {
   const [confirmChange, setConfirmChange] = useState(false);
@@ -245,16 +381,22 @@ export function SourceBar({
             {outcome.badge}
           </span>
           <span className={styles.surfaceTag}>{formatSurface(run.target.surface)}</span>
-          <a
-            href={run.target.url}
-            target="_blank"
-            rel="noreferrer noopener"
-            className={styles.sourceLink}
-            title={run.target.url}
-          >
-            {shortPostLabel(run.target.url)}
-            <ExternalLink size={12} aria-hidden="true" />
-          </a>
+          {isDemo ? (
+            <span className={styles.demoSourceRef} title={run.target.url}>
+              {shortPostLabel(run.target.url)}
+            </span>
+          ) : (
+            <a
+              href={run.target.url}
+              target="_blank"
+              rel="noreferrer noopener"
+              className={styles.sourceLink}
+              title={run.target.url}
+            >
+              {shortPostLabel(run.target.url)}
+              <ExternalLink size={12} aria-hidden="true" />
+            </a>
+          )}
         </div>
         <div className={styles.sourceActions}>
           <button
@@ -265,23 +407,27 @@ export function SourceBar({
           >
             Post details
           </button>
-          <button
-            type="button"
-            className={styles.iconTextBtn}
-            aria-expanded={confirmChange}
-            onClick={() => setConfirmChange(prev => !prev)}
-          >
-            Change post
-          </button>
-          <button
-            type="button"
-            className={styles.clearBtn}
-            onClick={onClear}
-            title="Clear current session results and analyze another post"
-          >
-            <Trash2 size={13} aria-hidden="true" />
-            Clear results
-          </button>
+          {!isDemo && (
+            <>
+              <button
+                type="button"
+                className={styles.iconTextBtn}
+                aria-expanded={confirmChange}
+                onClick={() => setConfirmChange(prev => !prev)}
+              >
+                Change post
+              </button>
+              <button
+                type="button"
+                className={styles.clearBtn}
+                onClick={onClear}
+                title="Clear current session results and analyze another post"
+              >
+                <Trash2 size={13} aria-hidden="true" />
+                Clear results
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -289,14 +435,14 @@ export function SourceBar({
         <div className={styles.sourceDetails}>
           <p className={styles.detailUrl}>{run.target.url}</p>
           <p className={styles.muted}>
-            {run.foreground ? 'Foreground troubleshooting' : 'Background tab'} ·{' '}
-            {run.options.includeReplies ? 'Replies included' : 'Top-level only'} ·{' '}
+            {isDemo ? 'Synthetic fixture' : run.foreground ? 'Foreground troubleshooting' : 'Background tab'} ·{' '}
+            {run.options.includeReplies ? 'Replies collected' : 'Top-level collected'} ·{' '}
             {run.automatic ? 'Automatic limits' : 'Custom limits'}
           </p>
         </div>
       )}
 
-      {confirmChange && (
+      {confirmChange && !isDemo && (
         <div className={styles.confirmBanner} role="region" aria-label="Replace current session">
           <p>Analyzing another post will clear this session’s collected comments.</p>
           <div className={styles.confirmActions}>

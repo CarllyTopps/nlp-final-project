@@ -923,3 +923,349 @@ p {
 svg {
   flex-shrink: 0;
 }
+
+.rotated {
+  transform: rotate(180deg);
+}
+
+/* Synthetic demonstration launcher & persistent indicator */
+.demoSection {
+  margin-top: 4px;
+  background: #ffffff;
+  border: 1px dashed #93b0cb;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.demoToggleBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 0;
+  background: #f2f7fc;
+  color: #17416b;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.demoToggleBtn:hover {
+  background: #e6f0fa;
+}
+
+.demoToggleLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.demoPanel {
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid #d4e3f2;
+}
+
+.fixtureList {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.fixtureBtn {
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid #d4e1e6;
+  background: #fbfdfe;
+  color: #132a2e;
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.fixtureBtn:hover {
+  border-color: #4f85b8;
+  background: #f0f6fc;
+}
+
+.fixtureTitle {
+  font-size: 13px;
+  color: #123347;
+}
+
+.demoTag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 650;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #e2effc;
+  color: #164473;
+  white-space: nowrap;
+}
+
+.demoBanner {
+  flex: none;
+  background: #17416b;
+  color: #ffffff;
+  padding: 7px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.demoBannerTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.demoBannerTitle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.demoExitBtn {
+  flex: none;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 650;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.demoExitBtn:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.demoScopeToggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #e4effa;
+  cursor: pointer;
+}
+
+.demoScopeToggle input[type="checkbox"] {
+  accent-color: #7cc0ff;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+.demoSourceRef {
+  font-size: 12px;
+  color: #355464;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* Overview visualizations & topic preview */
+.statActionable {
+  background: #dff3ea;
+  border-color: #a9dbc4;
+}
+
+.barCard {
+  background: #ffffff;
+  border: 1px solid #d5e0df;
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.barHeader {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1c3a3e;
+}
+
+.stackedBar {
+  display: flex;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #e5eded;
+}
+
+.barActionable {
+  background: #006a61;
+  height: 100%;
+}
+
+.barOther {
+  background: #9cb4b8;
+  height: 100%;
+}
+
+.topicPreviewList {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.topicPreviewRow {
+  width: 100%;
+  text-align: left;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid #dce6e5;
+  background: #f9fcfc;
+  color: #132a2e;
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.topicPreviewRow:hover {
+  border-color: #7eb5ae;
+  background: #eff7f6;
+}
+
+.miniBarTrack {
+  height: 6px;
+  border-radius: 999px;
+  background: #e4eeee;
+  overflow: hidden;
+}
+
+.miniBarFill {
+  height: 100%;
+  border-radius: 999px;
+  background: #00776d;
+}
+
+/* Classification & score badges in Comments */
+.actionableTag,
+.otherTag,
+.excludedTag,
+.scoreTag {
+  font-size: 11px;
+  font-weight: 650;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.actionableTag {
+  background: #d7f2e5;
+  color: #0b5332;
+}
+
+.otherTag {
+  background: #eaeff0;
+  color: #3f5559;
+}
+
+.excludedTag {
+  background: #f5ecd9;
+  color: #6b460a;
+}
+
+.scoreTag {
+  font-weight: 550;
+  background: #eef4fa;
+  color: #214a70;
+}
+
+.activeTopicChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #e3f2ef;
+  border: 1px solid #9fd0c8;
+  color: #0b4f48;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.clearTopicBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #0b4f48;
+  cursor: pointer;
+}
+
+.clearTopicBtn:hover {
+  background: #c8e7e1;
+}
+
+/* Topics explorer */
+.keywordList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.keywordPill {
+  font-size: 11.5px;
+  font-weight: 550;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #edf4f4;
+  color: #214247;
+  border: 1px solid #d5e3e2;
+}
+
+.evidenceList {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 4px;
+  border-top: 1px solid #e6eded;
+}
+
+.evidenceItem {
+  background: #f8fbfb;
+  border: 1px solid #e0e9e8;
+  border-radius: 7px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.evidenceText {
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: #1f393d;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

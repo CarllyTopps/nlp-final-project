@@ -1,18 +1,66 @@
-import React from 'react';
-import { ArrowRight, MessageSquareText, Sparkles } from 'lucide-react';
-import type { AnalysisSnapshot } from './view-model.ts';
+import React, { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  ChevronDown,
+  MessageSquareText,
+  RotateCcw,
+  Sparkles,
+  XCircle,
+} from 'lucide-react';
+import type { AnalysisResult } from './analysis-contract.ts';
+import { truncateComment, type CommentIndex } from './view-model.ts';
 import styles from './panel.module.css';
 
 export function TopicsTab({
   collectedCount,
   analysis,
+  commentIndex,
+  focusedTopicId,
   onOpenComments,
+  onOpenActionableComments,
+  onFilterByTopic,
+  onJumpToComment,
+  onRetryAnalysis,
 }: {
   collectedCount: number;
-  analysis: AnalysisSnapshot | null;
+  analysis: AnalysisResult;
+  commentIndex: CommentIndex;
+  focusedTopicId: string | null;
   onOpenComments: () => void;
+  onOpenActionableComments: () => void;
+  onFilterByTopic: (topicId: string) => void;
+  onJumpToComment: (commentRef: string) => void;
+  onRetryAnalysis?: () => void;
 }) {
-  if (!analysis) {
+  const [expandedTopics, setExpandedTopics] = useState<ReadonlySet<string>>(() => {
+    const initial = new Set<string>();
+    if (focusedTopicId) initial.add(focusedTopicId);
+    else if (analysis.topics.items[0]) initial.add(analysis.topics.items[0].topicId);
+    return initial;
+  });
+
+  useEffect(() => {
+    if (!focusedTopicId) return;
+    setExpandedTopics(prev => {
+      if (prev.has(focusedTopicId)) return prev;
+      const next = new Set(prev);
+      next.add(focusedTopicId);
+      return next;
+    });
+  }, [focusedTopicId]);
+
+  function toggleTopic(topicId: string) {
+    setExpandedTopics(prev => {
+      const next = new Set(prev);
+      if (next.has(topicId)) next.delete(topicId);
+      else next.add(topicId);
+      return next;
+    });
+  }
+
+  // 1. NLP engine unavailable (all live Facebook runs today).
+  if (analysis.status === 'unavailable') {
     return (
       <section className={styles.stack} aria-label="Topics status">
         <div className={styles.card}>
@@ -42,29 +90,218 @@ export function TopicsTab({
     );
   }
 
-  return (
-    <section className={styles.stack} aria-label="Discovered topics">
-      {analysis.topics.status !== 'available' ? (
-        <div className={styles.card}>
-          <h2>
-            {analysis.topics.status === 'insufficient_input'
-              ? 'Too few actionable suggestions for topics'
-              : 'Topic modeling failed'}
-          </h2>
+  // 2. Classification failed before topic modeling could run.
+  if (analysis.status === 'failed') {
+    return (
+      <section className={styles.stack} aria-label="Topics status">
+        <div className={`${styles.banner} ${styles.banner_failed}`} role="status">
+          <div className={styles.bannerHeader}>
+            <XCircle size={17} aria-hidden="true" />
+            <h2>Classification failed</h2>
+          </div>
+          <p>{analysis.issue?.message ?? 'Classification did not complete, so topics could not be discovered.'}</p>
+        </div>
+        {onRetryAnalysis && (
+          <button type="button" className={styles.primaryBtn} onClick={onRetryAnalysis}>
+            <RotateCcw size={16} aria-hidden="true" />
+            Retry analysis
+          </button>
+        )}
+        {collectedCount > 0 && (
+          <button type="button" className={styles.secondaryBtn} onClick={onOpenComments}>
+            <MessageSquareText size={16} aria-hidden="true" />
+            Browse {collectedCount} collected {collectedCount === 1 ? 'comment' : 'comments'}
+          </button>
+        )}
+      </section>
+    );
+  }
+
+  const { topics, counts } = analysis;
+
+  // 3. Classification succeeded, but topic modeling had insufficient input or failed.
+  if (topics.status !== 'available') {
+    const isFailure = topics.status === 'failed';
+    const isZero = counts.actionable === 0;
+    return (
+      <section className={styles.stack} aria-label="Topics status">
+        <div
+          className={`${styles.banner} ${isFailure ? styles.banner_failed : styles.banner_partial}`}
+          role="status"
+        >
+          <div className={styles.bannerHeader}>
+            {isFailure
+              ? <XCircle size={17} aria-hidden="true" />
+              : <AlertTriangle size={17} aria-hidden="true" />}
+            <h2>
+              {isFailure
+                ? 'Topic modeling failed'
+                : isZero
+                  ? 'No actionable suggestions detected'
+                  : 'Too few actionable suggestions for topics'}
+            </h2>
+          </div>
+          <p>
+            {topics.reason
+              ?? (isZero
+                ? 'None of the analyzed comments were classified as actionable suggestions.'
+                : 'There were too few actionable suggestions to form coherent topic groups.')}
+          </p>
           <p className={styles.muted}>
-            {analysis.topics.reason ?? 'Topic groups could not be generated for this batch.'}
+            {counts.actionable} actionable {counts.actionable === 1 ? 'suggestion' : 'suggestions'} out
+            of {counts.analyzed} analyzed {counts.analyzed === 1 ? 'comment' : 'comments'}.
+            Classifications remain available in Comments.
           </p>
         </div>
-      ) : (
-        analysis.topics.items.map(topic => (
+
+        {counts.actionable > 0 ? (
+          <button type="button" className={styles.primaryBtn} onClick={onOpenActionableComments}>
+            <MessageSquareText size={16} aria-hidden="true" />
+            Review {counts.actionable} actionable {counts.actionable === 1 ? 'suggestion' : 'suggestions'}
+            <ArrowRight size={16} aria-hidden="true" />
+          </button>
+        ) : collectedCount > 0 ? (
+          <button type="button" className={styles.secondaryBtn} onClick={onOpenComments}>
+            <MessageSquareText size={16} aria-hidden="true" />
+            Browse all {collectedCount} comments
+          </button>
+        ) : null}
+      </section>
+    );
+  }
+
+  // 4. Topics discovered from actionable suggestions.
+  const commentByRef = (ref: string) => {
+    const idx = commentIndex.byRef.get(ref);
+    return idx !== undefined ? commentIndex.items[idx]?.comment : undefined;
+  };
+
+  return (
+    <section className={styles.stack} aria-label="Discovered topics">
+      <div className={styles.card}>
+        <div className={styles.rowBetween}>
+          <h2>
+            {topics.items.length} {topics.items.length === 1 ? 'topic' : 'topics'} from{' '}
+            {counts.actionable} actionable {counts.actionable === 1 ? 'suggestion' : 'suggestions'}
+          </h2>
+        </div>
+        <p className={styles.muted}>
+          Topics are derived exclusively from comments classified as actionable in the analyzed
+          sample.
+          {topics.overlappingAssignments
+            && ' Suggestions may belong to more than one topic, so topic counts can exceed total suggestions.'}
+        </p>
+      </div>
+
+      {topics.items.map(topic => {
+        const expanded = expandedTopics.has(topic.topicId);
+        const pct = counts.actionable > 0
+          ? Math.round((topic.commentRefs.length / counts.actionable) * 100)
+          : 0;
+        return (
           <article key={topic.topicId} className={styles.card}>
             <div className={styles.rowBetween}>
               <h3>{topic.label}</h3>
-              <span className={styles.chip}>{topic.commentRefs.length} suggestions</span>
+              <span className={styles.chip}>
+                {topic.commentRefs.length} {topic.commentRefs.length === 1 ? 'suggestion' : 'suggestions'}
+              </span>
             </div>
-            <p className={styles.muted}>{topic.keywords.join(' · ')}</p>
+
+            <div className={styles.miniBarTrack} aria-hidden="true">
+              <div className={styles.miniBarFill} style={{ width: `${pct}%` }} />
+            </div>
+
+            <div className={styles.keywordList} aria-label="Representative keywords">
+              {topic.keywords.map(kw => (
+                <span key={kw} className={styles.keywordPill}>{kw}</span>
+              ))}
+            </div>
+
+            <div className={styles.rowBetween}>
+              <button
+                type="button"
+                className={styles.iconTextBtn}
+                aria-expanded={expanded}
+                onClick={() => toggleTopic(topic.topicId)}
+              >
+                {expanded ? 'Hide supporting comments' : `Show supporting comments (${topic.commentRefs.length})`}
+                <ChevronDown
+                  size={14}
+                  className={expanded ? styles.rotated : undefined}
+                  aria-hidden="true"
+                />
+              </button>
+              <button
+                type="button"
+                className={styles.linkBtn}
+                onClick={() => onFilterByTopic(topic.topicId)}
+              >
+                Filter in Comments
+              </button>
+            </div>
+
+            {expanded && (
+              <div className={styles.evidenceList}>
+                {topic.commentRefs.map(ref => {
+                  const record = commentByRef(ref);
+                  if (!record) return null;
+                  return (
+                    <div key={ref} className={styles.evidenceItem}>
+                      <div className={styles.rowBetween}>
+                        <span className={styles.refTag}>{ref}</span>
+                        <button
+                          type="button"
+                          className={styles.linkBtn}
+                          onClick={() => onJumpToComment(ref)}
+                        >
+                          View in Comments
+                        </button>
+                      </div>
+                      <p className={styles.evidenceText}>{truncateComment(record.text, 160, 3)}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </article>
-        ))
+        );
+      })}
+
+      {topics.unassignedCommentRefs.length > 0 && (
+        <section className={styles.card} aria-label="Unassigned actionable suggestions">
+          <div className={styles.rowBetween}>
+            <h3>Unassigned suggestions</h3>
+            <span className={styles.neutralPill}>
+              {topics.unassignedCommentRefs.length}{' '}
+              {topics.unassignedCommentRefs.length === 1 ? 'suggestion' : 'suggestions'}
+            </span>
+          </div>
+          <p className={styles.muted}>
+            These actionable suggestions did not match a larger group and were not forced into an
+            unrelated topic.
+          </p>
+          <div className={styles.evidenceList}>
+            {topics.unassignedCommentRefs.map(ref => {
+              const record = commentByRef(ref);
+              if (!record) return null;
+              return (
+                <div key={ref} className={styles.evidenceItem}>
+                  <div className={styles.rowBetween}>
+                    <span className={styles.refTag}>{ref}</span>
+                    <button
+                      type="button"
+                      className={styles.linkBtn}
+                      onClick={() => onJumpToComment(ref)}
+                    >
+                      View in Comments
+                    </button>
+                  </div>
+                  <p className={styles.evidenceText}>{truncateComment(record.text, 160, 3)}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
     </section>
   );

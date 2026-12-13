@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { collectFixture, parsePostUrl } from '../src/runner.ts';
+import { collectFixture, collectLive, parsePostUrl } from '../src/runner.ts';
 
 const regularUrl = 'https://www.facebook.com/testpage/posts/101';
 const photoUrl = 'https://www.facebook.com/photo/?fbid=202';
@@ -28,6 +28,32 @@ test('loads delayed records, preserves original text, and links replies by batch
   assert.equal(result.coverage.topLevel.collected, 3);
   assert.equal(result.coverage.replies.collected, 1);
   assert.equal(result.coverage.duplicatesSuppressed, 1);
+});
+
+test('share links stop before browser launch even with a separately authorized direct post', async () => {
+  for (const [share, authorized] of [
+    ['https://www.facebook.com/share/v/SyntheticReel/', 'https://www.facebook.com/reel/404'],
+    ['https://www.facebook.com/share/p/SyntheticPost/', regularUrl],
+  ]) {
+    const stages: string[] = [];
+    const result = await collectLive(share, authorized, {}, stage => stages.push(stage), true);
+    assert.deepEqual(stages, ['preflight', 'termination']);
+    assert.equal(result.issues[0].code, 'invalid_target');
+    assert.deepEqual(result.comments, []);
+  }
+});
+
+test('photo URL canonicalization retains one photo ID and rejects ambiguous or different targets', async () => {
+  const qualifiedPhoto = `${photoUrl}&set=gm.901&idorvanity=902`;
+  assert.deepEqual(parsePostUrl(qualifiedPhoto), { id: '202', surface: 'photo', url: photoUrl });
+  assert.equal(parsePostUrl(`${qualifiedPhoto}&fbid=203`), null);
+
+  const stages: string[] = [];
+  const result = await collectLive(qualifiedPhoto, 'https://www.facebook.com/photo/?fbid=203',
+    {}, stage => stages.push(stage), true);
+  assert.deepEqual(stages, ['preflight', 'termination']);
+  assert.equal(result.issues[0].code, 'authorization_required');
+  assert.deepEqual(result.comments, []);
 });
 
 test('photo adapter shares result format, retains orphan replies, and reports independent coverage', async () => {

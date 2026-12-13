@@ -1,6 +1,6 @@
 # CivicLens interface specification
 
-**Status: Proposed for review.** The [product specification](requirements.md) owns product scope and result semantics. This document owns layout, navigation, responsive behavior, and the optional handoff between extension views. It does not approve UI styling, a framework, a storage mechanism, or a full-page MVP commitment.
+**Status: Side-panel direction approved.** Phase 1 uses a URL, authorization confirmation, collection budgets, reply toggle, progress, cancellation, diagnostics and validated results. Use **Collect comments** while no model is available. Show provisional counts during collection and withhold text until validation. Show explicit terminal reasons and unknown coverage. Keep live results free of simulated labels. Later synthetic analysis must have a persistent demo indicator. The following dashboard layout is the subsequent design target. Full-page review remains deferred. See [ADR 0006](decisions/0006-extension-interface.md).
 
 ## Direction from the brief
 
@@ -52,4 +52,4 @@ Keep full post text, collection methodology and limits, detailed charts, and met
 - With a long Comments list and a long Topics list, confirm that keyboard navigation, disclosure focus, and reachability of the primary tabs still work. Compare empty, failed, partial, and simulated runs.
 - If the full-page tab is approved, verify that opening it shows the same run, counts, evidence, and context without a new collection or model request. Check behavior after clearing and after session expiry.
 
-**Open:** Whether the full-page view belongs in the pilot, the supported viewport and zoom targets, the exact visual treatment, and the state source, size limits, and retention for a full-view handoff.
+**Open:** Viewport and zoom acceptance thresholds, final styling, and the timing of the optional full-page view.

@@ -1,6 +1,6 @@
 # Testing guidelines
 
-**Status: Proposed strategy.** Select test runners and enforcement after approving the implementation stack.
+**Status:** Preserve the standalone and harness suites. For native collection test the built MV3 package against intercepted synthetic pages, including automatic opening, incremental loading, permissions, same-document changes, navigation denial, cancellation, recovery and counts. Record time to first observation and terminal result, including failures. Keep synthetic timing separate from authorized live comparisons. See [ADR 0005](decisions/0005-native-collection.md).
 
 | Level | What to verify |
 | --- | --- |

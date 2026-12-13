@@ -1,6 +1,6 @@
 # ADR 0002: Analysis runtime placement
 
-**Status:** Proposed, pending review.
+**Status:** [Native Chrome collection](0005-native-collection.md) approved. Inference placement remains open.
 
 **Context:** The Chrome extension initiates analysis. The model runtime, authorized collection method, and deployment environment still need approval.
 

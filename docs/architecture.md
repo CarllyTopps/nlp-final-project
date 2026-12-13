@@ -23,11 +23,11 @@ flowchart LR
     Run -->|Result or error| Extension
 ```
 
-An analysis coordinator would translate a user request into collection and analysis operations. The coordinator could be a small backend API if a service is needed to run the model or protect credentials. A browser-based collector may need tab context. In that case, the extension can trigger the collector and pass its batch through the same contract. Runtime placement remains open.
+For the approved [native collection phase](decisions/0005-native-collection.md), the extension worker coordinates one run and a content script hosts the collector. The side panel receives progress and the validated final batch. A future analysis provider will accept a separately selected analysis scope. Inference placement and any backend remain open.
 
 The collector owns source cleanup and validation. The engine owns linguistic normalization and features used by the model, consistently across training and prediction. Model artifacts would carry versions for reproducibility, with storage and packaging still open. The extension reads the analysis result contract, including collection coverage, without needing provider internals or model training code.
 
-The proposed side panel and optional full-page tab are two surfaces of the same extension. Both would consume the same result snapshot and reuse UI components. Opening a second view would not initiate another analysis. See the [interface state proposal](interface.md#proposed-shared-state-between-views). This leaves service placement and storage open.
+The approved side panel and optional future full-page view share one session result. See the [interface decision](decisions/0006-extension-interface.md).
 
 ## Supporting components
 

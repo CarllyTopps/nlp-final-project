@@ -3,8 +3,11 @@
 | Record | Status |
 | --- | --- |
 | [ADR 0001: Component-first repository layout](0001-component-layout.md) | Adopted for repository organization |
-| [ADR 0002: Analysis runtime placement](0002-runtime-placement.md) | Proposed, pending review |
+| [ADR 0002: Analysis runtime placement](0002-runtime-placement.md) | Browser collection approved. Inference placement open |
 | [ADR 0003 — Authorized collector test harness](0003-authorized-collector-harness.md) | Approved and implemented. Live smoke pending. |
-| [ADR 0004 — Collection provider boundary](0004-collection-provider.md) | Implemented and tested on selected authorized posts. Seeded live comparison pending. |
+| [ADR 0004 — Collection provider boundary](0004-collection-provider.md) | Implemented in the standalone collector |
+| [ADR 0005 — Native collection](0005-native-collection.md) | Approved for Phase 1 |
+| [ADR 0006 — Extension interface](0006-extension-interface.md) | Approved in stages |
+| [ADR 0007 — Extension navigation](0007-extension-navigation.md) | Approved scope. Direct links first, shares required for MVP |
 
 When recording a decision, include status, context, options, rationale, and consequences. Update earlier records when a new decision supersedes them.

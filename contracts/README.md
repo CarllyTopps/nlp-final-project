@@ -1,6 +1,6 @@
 # Shared data contracts and integration
 
-**Status: Proposed.** The names below describe meanings for review. Field spelling, wire format, routes, schema tooling, and version compatibility rules require approval.
+**Status:** Collection v1 and the Phase 1 extension handoff are approved. Future analysis and training details remain subject to research review.
 
 | Interface | Producer → consumer | Draft minimum |
 | --- | --- | --- |
@@ -19,6 +19,11 @@
 - Report distinct collected and analyzed counts. Actionable plus other equals analyzed. The actionable percentage uses analyzed as its denominator and is unavailable when analyzed is zero. Distinguish topic unavailability due to insufficient input from a topic analysis failure.
 - Collection failures and prediction failures should be distinguishable at the extension. Error diagnostics must keep credentials and raw responses out of user-facing messages.
 
-Before implementation, agree on identifiers, ordering, duplicates, scope, timeouts, limits, partial success, model and contract versioning, and fields that can be logged. Each producing component should supply a synthetic example and each consuming component should validate it. See the [product behavior](../docs/requirements.md#proposed-analysis-behavior), [testing](../docs/testing.md), and [security](../docs/security.md).
+## Extension handoff
 
-The [collector JSON proposal](../components/facebook-collector/specification.md#json-handoff-proposal) details the draft comment batch and coverage fields. It still requires approval.
+- Start a single run with an explicitly authorized URL, reply flag and positive observation and record budgets. Zero actions means observation only. Bound navigation separately. Share inputs require verified resolution before collection.
+- Associate progress, cancel and finish with a unique run, tab and top-level document. Progress carries provisional counts and action names. Clear and cancellation are distinct. A safe cancellation can retain partial records. Discard on access or target violations. Record elapsed milliseconds to the first nonempty observation (null if absent) and termination, action count and foreground or background mode.
+- Validate the [v1 result](../components/facebook-collector/src/contracts.ts) before exposing text. Match canonical target, version, scope, unique references, parent links, status and coverage counts. The run envelope carries lifecycle state separately from the v1 result.
+- Future analysis requests select whether to analyze replies independently of collection. Default off pending research approval. Only pass permitted records, retain their batch references and preserve missing parent context. Never relabel an excluded reply as top-level. Return versioned labels, topic availability and evidence by reference. Demo responses must be keyed to synthetic fixtures and never applied to live records.
+
+See the [collector JSON semantics](../components/facebook-collector/specification.md#json-handoff-proposal) for scope, exclusions and coverage.

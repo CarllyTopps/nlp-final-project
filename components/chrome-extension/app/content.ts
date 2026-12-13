@@ -7,7 +7,7 @@ let active: string | undefined;
 let departed = false;
 const controller = new AbortController();
 
-async function runCollector({ id, target, options }: Run) {
+async function runCollector({ id, target, options, automatic }: Run) {
   const send = (type: string, fields = {}) => chrome.runtime.sendMessage({ id, type, ...fields });
   const fail = (code: string, message: string) => failure(null, options.includeReplies, code, message);
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
@@ -26,7 +26,7 @@ async function runCollector({ id, target, options }: Run) {
     const allowed = await send('authorize').catch(() => false);
     if (allowed === 'cancel') controller.abort();
     return !!allowed;
-  }).catch(() => fail('collector_error', 'The document reader stopped unexpectedly.'));
+  }, automatic).catch(() => fail('collector_error', 'The document reader stopped unexpectedly.'));
   if (departed) return;
   if (JSON.stringify(result).length > 2_000_000) {
     return send('finish', { result: fail('result_too_large', 'Reduce the record budget and retry.') });

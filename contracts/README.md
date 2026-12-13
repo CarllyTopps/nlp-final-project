@@ -21,7 +21,7 @@
 
 ## Extension handoff
 
-- Start a single run with an explicitly authorized URL, reply flag and positive observation and record budgets. Zero actions means observation only. Bound navigation separately. Share inputs require verified resolution before collection.
+- Analyze confirms the submitted URL and its authorized scope. The worker checks the exact submitted URL against the confirmation. Default to an inactive tab with automatic budgets. A foreground troubleshooting run and custom budgets are explicit per-run options. Zero actions means observation only. Bound navigation separately. Share inputs require verified resolution before collection.
 - Associate progress, cancel and finish with a unique run, tab and top-level document. Progress carries provisional counts and action names. Clear and cancellation are distinct. A safe cancellation can retain partial records. Discard on access or target violations. Record elapsed milliseconds to the first nonempty observation (null if absent) and termination, action count and foreground or background mode.
 - Validate the [v1 result](../components/facebook-collector/src/contracts.ts) before exposing text. Match canonical target, version, scope, unique references, parent links, status and coverage counts. The run envelope carries lifecycle state separately from the v1 result.
 - Future analysis requests select whether to analyze replies independently of collection. Default off pending research approval. Only pass permitted records, retain their batch references and preserve missing parent context. Never relabel an excluded reply as top-level. Return versioned labels, topic availability and evidence by reference. Demo responses must be keyed to synthetic fixtures and never applied to live records.

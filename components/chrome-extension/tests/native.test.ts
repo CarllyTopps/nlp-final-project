@@ -63,13 +63,13 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
       t.diagnostic('Chromium ' + context.browser()?.version());
       async function start(background = false, replies = false, maxActions = 2) {
         await panel.locator('[name=url]').fill(reel);
-        await panel.locator('[name=approved]').check();
         if (replies) await panel.locator('[name=replies]').check();
         await panel.locator('summary').click();
-        if (background) await panel.locator('[name=background]').check();
+        if (!background) await panel.locator('[name=foreground]').check();
+        await panel.locator('[name=manual]').check();
         await panel.locator('[name=actions]').fill(String(maxActions));
         await panel.locator('[name=seconds]').fill('6');
-        await panel.getByRole('button', { name: 'Collect comments' }).click();
+        await panel.getByRole('button', { name: 'Analyze' }).click();
       }
       async function finish() {
         try {
@@ -87,13 +87,21 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
         await panel.locator('[name=url]').waitFor();
         assert.equal(await state(), undefined);
         assert.equal(await panel.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).length), 0);
+        assert.equal(await panel.evaluate(async id => (await chrome.tabs.query({})).some(tab => tab.id === id), run.tabId), false);
         return run.result;
       }
       await panel.locator('[name=url]').fill('https://www.facebook.com/share/v/Token/');
-      await panel.locator('[name=approved]').check();
-      await panel.getByRole('button', { name: 'Collect comments' }).click();
+      await panel.getByRole('button', { name: 'Analyze' }).click();
       await panel.getByRole('alert').waitFor();
       assert.equal(requests.length, 0);
+
+      await panel.locator('[name=url]').fill(reel);
+      await panel.getByRole('button', { name: 'Analyze' }).click();
+      const defaults = await firstObservation();
+      assert.ok(defaults.automatic && !defaults.foreground && defaults.options.maxRecords > 100);
+      assert.equal(await panel.evaluate(() => document.visibilityState), 'visible');
+      await panel.getByRole('button', { name: 'Cancel collection' }).click();
+      assert.equal((await finish()).issues[0].code, 'cancelled');
 
       for (const background of [false, true]) {
         await start(background);

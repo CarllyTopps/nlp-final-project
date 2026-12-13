@@ -11,11 +11,12 @@ const mismatch = { code: 'post_mismatch', message: 'The document or thread chang
 
 // Only the host grants a run. Keep browser-specific permissions and tab APIs outside the DOM provider.
 export async function collectDocument(target: PostTarget, options: CollectionOptions,
-  signal: AbortSignal, progress: DebugLog, authorizeAction: () => Promise<boolean>) {
+  signal: AbortSignal, progress: DebugLog, authorizeAction: () => Promise<boolean>, automatic = false) {
   const { includeReplies } = options;
   const panel = createPanelSession({ target, includeReplies });
   const acted: Node[] = [];
   let recognized = false;
+  let seekingSince = performance.now();
   let previous = '';
   let idleSince = 0;
   let loaders = false;
@@ -49,6 +50,9 @@ export async function collectDocument(target: PostTarget, options: CollectionOpt
       // The shared coordinator already waited for the final action and observed its effects.
       if (actions >= options.maxActions) return { stop: actionLimit };
       const open = recognized ? undefined : opener();
+      if (automatic && !recognized && !open?.kind && performance.now() - seekingSince >= 20_000) {
+        return { stop: { code: 'unrecognized_layout', message: 'No verifiable thread appeared. Check the post or try foreground troubleshooting.' } };
+      }
       const step = recognized ? panel.plan() : undefined;
       const kind = step?.kind ?? open?.kind;
       if (step) {
@@ -85,6 +89,7 @@ export async function collectDocument(target: PostTarget, options: CollectionOpt
             throw new Error('Opener changed');
           }
           acted.push(button);
+          seekingSince = performance.now();
           if (next.diagnostics.verifiedReelOpener) panel.arm(button);
           button.click();
         } else if (current.state !== 'recognized' || !panel.perform()) throw new Error('Panel changed');

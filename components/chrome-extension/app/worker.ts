@@ -35,7 +35,10 @@ async function cleanup(run: Run) {
     { documentId: run.documentId }).catch(() => {});
   const tab = await chrome.tabs.get(run.tabId).catch(() => undefined);
   // Never close a tab that the user has taken elsewhere.
-  if (tab && (tab.pendingUrl ?? tab.url) === run.target.url) await chrome.tabs.remove(run.tabId).catch(() => {});
+  const untouched = !run.foreground && !run.activated && !tab?.active;
+  if (tab && (untouched || (tab.pendingUrl ?? tab.url) === run.target.url)) {
+    await chrome.tabs.remove(run.tabId).catch(() => {});
+  }
   await dnr.updateSessionRules({ removeRuleIds: ruleIds });
   await chrome.alarms.clear(alarm);
 }
@@ -92,16 +95,17 @@ async function inject(run: Run) {
   }
 }
 
-async function start(message: { url: string; authorized: boolean; foreground: boolean; options: Run['options'] }) {
+async function start(message: { url: string; authorizedUrl: string; foreground: boolean; automatic: boolean; options: Run['options'] }) {
   const target = typeof message.url === 'string' && parseLinkedTarget(message.url);
-  if (!target || message.authorized !== true || typeof message.foreground !== 'boolean'
+  if (!target || message.authorizedUrl !== message.url || typeof message.foreground !== 'boolean'
+      || typeof message.automatic !== 'boolean'
       || !validOptions(message.options) || !await allowed()) return false;
   const started = Date.now();
   const tab = await chrome.tabs.create({ url: 'about:blank', active: message.foreground });
   if (tab.id === undefined) return false;
   const run: Run = {
     id: crypto.randomUUID(), target, options: message.options, tabId: tab.id, foreground: message.foreground,
-    started, deadline: started + 15000, stage: 'opening', collected: 0, actions: 0, firstMs: null,
+    automatic: message.automatic, started, deadline: started + 15000, stage: 'opening', collected: 0, actions: 0, firstMs: null,
   };
   try {
     await write(run);
@@ -193,6 +197,10 @@ chrome.tabs.onUpdated.addListener((id, changes) => {
     }
   });
 });
+chrome.tabs.onActivated.addListener(({ tabId }) => void enqueue(async () => {
+  const run = await read();
+  if (running(run) && run.tabId === tabId && !run.activated) await write({ ...run, activated: true });
+}));
 chrome.tabs.onRemoved.addListener(id => void enqueue(async () => {
   const run = await read();
   if (running(run) && run.tabId === id) await stop(run, 'tab_closed', 'The collection tab was closed.');

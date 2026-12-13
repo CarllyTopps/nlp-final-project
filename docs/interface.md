@@ -1,6 +1,6 @@
 # CivicLens interface specification
 
-**Status: Side-panel direction approved.** Phase 1 uses a URL, authorization confirmation, collection budgets, reply toggle, progress, cancellation, diagnostics and validated results. Use **Collect comments** while no model is available. Show provisional counts during collection and withhold text until validation. Show explicit terminal reasons and unknown coverage. Keep live results free of simulated labels. Later synthetic analysis must have a persistent demo indicator. The following dashboard layout is the subsequent design target. Full-page review remains deferred. See [ADR 0006](decisions/0006-extension-interface.md).
+**Status: Side-panel direction approved.** Paste a post link and click **Analyze**. The visible authorization notice applies to the entered URL, resolved destination and selected scope. Request site permission when necessary. Default to background operation with automatic limits. Foreground troubleshooting and custom limits require deliberate opt-in under Advanced settings. Show provisional counts during collection and withhold text until validation. Show explicit terminal reasons and unknown coverage. This increment collects text only. Keep live results free of simulated labels. Later synthetic analysis must have a persistent demo indicator. The following dashboard layout is the subsequent design target. Full-page review remains deferred. See [ADR 0006](decisions/0006-extension-interface.md).
 
 ## Direction from the brief
 

@@ -9,6 +9,8 @@ export interface Run {
   target: PostTarget;
   options: CollectionOptions;
   foreground: boolean;
+  automatic?: boolean;
+  activated?: boolean;
   tabId: number;
   documentId?: string;
   stage: 'opening' | 'collecting' | 'cancelling' | 'finished';

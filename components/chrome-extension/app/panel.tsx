@@ -73,6 +73,7 @@ function Progress({ run }: { run: Run }) {
 function App() {
   const run = useRun();
   const [busy, setBusy] = useState(false);
+  const [manual, setManual] = useState(false);
   const [error, setError] = useState('');
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -89,13 +90,14 @@ function App() {
         setError('Allow Facebook site access to start collection.');
         return;
       }
-      const options = {
+      const options = manual ? {
         includeReplies: data.has('replies'), maxActions: Number(data.get('actions')),
         observationMs: Number(data.get('seconds')) * 1000, maxRecords: Number(data.get('records')),
-      };
+      } : { ...limits, includeReplies: data.has('replies') };
       const started = await chrome.runtime.sendMessage({
-        type: 'start', authorized: data.has('approved'), foreground: !data.has('background'), url, options,
+        type: 'start', authorizedUrl: url, foreground: data.has('foreground'), automatic: !manual, url, options,
       });
+      if (started === true) setManual(false);
       if (!started) setError('Could not start. Check site access, limits and any existing run.');
     } catch {
       setError('Chrome could not open the collection tab. Check extension permissions.');
@@ -109,21 +111,21 @@ function App() {
   return <main>
     <header><ScanText size={25}/><b>CivicLens</b><small>Collector</small></header>
     {!run ? <form onSubmit={submit}>
-      <h1>Collect comments</h1>
-      <p>Open one post in this Chrome session. CivicLens will load eligible comments automatically.</p>
-      <label>Facebook post URL<input type="url" name="url" required placeholder="https://www.facebook.com/…" onChange={event => {
-        const approved = event.target.form?.elements.namedItem('approved') as HTMLInputElement;
-        approved.checked = false;
-      }}/></label>
+      <h1>Analyze a Facebook post</h1>
+      <p>Collect eligible comments in a background tab. This build collects text only.</p>
+      <label>Facebook post URL<input type="url" name="url" required placeholder="https://www.facebook.com/…"/></label>
       <label><input type="checkbox" name="replies"/>Include replies</label>
-      <details><summary>Collection settings <ChevronDown size={16}/></summary>
-        <label><input type="checkbox" name="background"/>Use inactive tab (experimental)</label>
-        <label>Seconds<input name="seconds" type="number" min="1" max={limits.observationMs/1000} required defaultValue="45"/></label>
-        <label>Actions<input name="actions" type="number" min="0" max={limits.maxActions} required defaultValue="15"/></label>
-        <label>Records<input name="records" type="number" min="1" max={limits.maxRecords} required defaultValue="100"/></label>
+      <details><summary>Advanced settings <ChevronDown size={16}/></summary>
+        <label><input type="checkbox" name="foreground"/>Open in foreground for troubleshooting</label>
+        <label><input type="checkbox" name="manual" checked={manual} onChange={e => setManual(e.target.checked)}/>Set custom limits</label>
+        {manual ? <>
+          <label>Seconds<input name="seconds" type="number" min="1" max={limits.observationMs/1000} required defaultValue="45"/></label>
+          <label>Actions<input name="actions" type="number" min="0" max={limits.maxActions} required defaultValue="15"/></label>
+          <label>Records<input name="records" type="number" min="1" max={limits.maxRecords} required defaultValue="100"/></label>
+        </> : <p>Automatic · Stops on stalls or safety limits of {limits.observationMs / 1000} seconds, {limits.maxActions} actions or {limits.maxRecords} records.</p>}
       </details>
-      <label><input type="checkbox" name="approved" required/>I have permission to collect and automatically load comments in the selected scope.</label>
-      <button disabled={busy}>Collect comments <ArrowRight size={17}/></button>
+      <p>By clicking Analyze, you confirm permission to open this link and its destination and automatically load the selected comments.</p>
+      <button disabled={busy}>{busy ? 'Preparing…' : 'Analyze'} <ArrowRight size={17}/></button>
     </form> : <>
       <Progress run={run}/>
       {run.result ? <button onClick={() => command('clear')}>Clear results</button>

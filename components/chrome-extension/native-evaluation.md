@@ -54,9 +54,19 @@ All Phase 2 trials ran in **inactive background tabs** (`foreground: false`). Th
 - **Album photo verification:** The same approved album photo previously failed with `post_mismatch` because Facebook linked its sidebar comments to an underlying `/owner/posts/pfbid…` permalink while the page URL carried `fbid` and `set=a.…`. The reader now verifies a single photo viewer and matching sidebar heading owner, performs one non-navigating focus/hover pass (`verify_photo`) on the sidebar timestamp to reveal its post permalink, and accepts sidebar comments only when both permalinks match that exact same owner and post ID. Conflicting owners, conflicting post IDs, replaced panels, or unverified timestamps still fail closed with `post_mismatch` and zero retained comments.
 - **Inactive-tab findings fixed during Phase 2:** Two issues surfaced during live album testing. First, timing the 3-second album-proof deadline from initial document load instead of first `post_mismatch` risked premature failure on slow renders; the timer now starts when proof is first needed (`proofSince`). Second, in an inactive tab inside an unfocused browser window, Chromium can defer native `focus` events on `element.focus()`, causing one live album run to fail with `post_mismatch` at 6,025 ms. Dispatching non-navigating `focusin`, `pointerover`, and `mouseover` events alongside `focus({ preventScroll: true })` resolved the failure and enabled an additional uncapped automatic-mode probe on the same album photo to climb past 210 top-level comments in 94 actions over 120 seconds without stalling.
 
+### Independent normal-Chrome verification (Phase 2 sign-off)
+
+The operator independently loaded the unpacked `dist-app` build in an ordinary Chrome profile (using the real toolbar icon, side panel, and interactive site permission flow) and ran default background collection against two posts:
+
+| Source | Mode | Elapsed (s) | Top-level | Actions | Coverage & outcome |
+| --- | --- | ---: | ---: | ---: | --- |
+| Photo post | Background default | 303.68 | 405 | 171 / 500 | Partial — reached the 300-second observation deadline; some translated and collapsed comments remained unresolved |
+| Regular text post | Background default | 14.46 | 7 | 1 / 500 | Partial — stopped after `collection_stalled` |
+
+**Recorded performance limitation (deferred):** DOM-based background collection remains slow on high-volume threads with hundreds or thousands of comments (e.g., ~5 minutes for 405 top-level comments on a large photo post, where each pagination batch, scroll, original-text switch, and text expansion requires bounded DOM settling). This behavior is accepted as sufficient for the initial CivicLens prototype; further major collector throughput optimization is explicitly deferred until after the core application interface and NLP integration are built.
+
 ## Remaining checks
 
-- Verify the installable `dist-app` package in an ordinary installed Chrome profile using the real toolbar icon, side panel, and interactive optional host / `webRequest` permission prompts.
 - Run authorized live trials for `/share/r/` Reel share links, direct standalone video permalinks, and non-English Facebook locales.
 - Verify real OS/Chrome tab discard and live service-worker termination recovery beyond the synthetic `reconcile` and `tab_closed` regressions.
 - Complete the [controlled seeded live accuracy check](../facebook-collector/proof-of-concept-plan.md#acceptance-matrix) to measure recall and exact text fidelity against a known answer key.

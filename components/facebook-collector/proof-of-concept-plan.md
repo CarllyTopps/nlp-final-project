@@ -1,6 +1,6 @@
 # Facebook collector proof-of-concept implementation plan
 
-**Status: Offline suite and opt-in Chromium runner implemented.** Scope is the collector only. See the [technical specification](specification.md) for data semantics and limits. Live compatibility is pending a smoke test within an established authorization scope.
+**Status: Offline suite and opt-in Chromium runner implemented.** See the [technical specification](specification.md) for data semantics and limits. The [live trials](retrieval-evaluation.md) exercised selected authorized posts. POC-07 remains open because those posts lacked a known list of expected comments and reply relationships.
 
 **Goal:** Use the local runner to exercise collection, maintain deterministic regressions, and verify Facebook compatibility on individually authorized posts.
 

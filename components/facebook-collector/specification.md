@@ -4,7 +4,7 @@
 
 ## Scope
 
-Accept one Facebook post URL and produce a versioned JSON result from rendered comments. Eventual scope includes regular, photo, video, and Reel posts, optional replies, and larger batches. Each layout needs independent evidence before it is declared supported. The first live case remains a specifically approved test post with seeded comments. [Meta's automated collection policy](https://about.fb.com/news/2021/04/how-we-combat-scraping/)
+Accept one Facebook post URL and produce a versioned JSON result from rendered comments. Eventual scope includes regular, photo, video, and Reel posts, optional replies, and larger batches. Each layout needs independent evidence before it is declared supported. The [seeded live check](proof-of-concept-plan.md#acceptance-matrix) remains open for evaluating extraction against known comments and reply relationships. [Meta's automated collection policy](https://about.fb.com/news/2021/04/how-we-combat-scraping/)
 
 The offline proof uses synthetic regular and photo layouts with explicit identity and completion markers. A separate DOM reader shared by the browser path and rendered regression fixtures recognizes candidate shapes for regular, photo, video, and Reel comments. The opt-in linked panel mode adds scoped group threads and share resolution. See [retrieval evaluation](retrieval-evaluation.md) for observed layouts and remaining gaps. Feed-wide collection, mobile layouts, media-only text inference, and cross-post deduplication remain out of scope.
 
@@ -81,4 +81,4 @@ The reader preserves literal text and line breaks and accepts Unicode emoji in i
 
 ## Open live decisions
 
-Confirm the first live Page, permitted permalink, locale, operator interaction, and what evidence may be retained. Decide the extension's pasted-URL permission and navigation flow separately. The offline runner only serves synthetic HTML locally and never makes a Facebook request.
+For each new live test, confirm the permitted permalink, locale, operator interaction, and what evidence may be retained. Decide the extension's pasted-URL permission and navigation flow separately. The offline runner only serves synthetic HTML locally and never makes a Facebook request.

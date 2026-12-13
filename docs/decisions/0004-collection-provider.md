@@ -1,6 +1,6 @@
 # ADR 0004 — Collection provider boundary
 
-**Status** Approved and implemented in the standalone collector. URL-only live validation remains pending.
+**Status** Approved and implemented in the standalone collector. [URL-only trials](../../components/facebook-collector/retrieval-evaluation.md) produced partial results on selected authorized layouts. Exact live recall and text fidelity still require a seeded comparison.
 
 The collector needs to open and load comments by URL. Analysis should depend on the normalized result contract even if an approved structured source becomes available. The reference project's iterator informed the separation of retrieval, normalized observations, and result handling. [Reference iterator](https://github.com/XD-MHLOO/facebook-gql-scraper/blob/e03613a93f1b3083e6b15c13c2f9dc83b6c91c9d/facebook_gql_scraper/structures.py#L352)
 

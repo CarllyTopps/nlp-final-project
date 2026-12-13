@@ -32,6 +32,14 @@ From the idle side panel, expand **Synthetic demonstration mode** to preview the
 - Six synthetic scenarios exercise full analysis (with partial collection and an optional reply-analysis scope toggle), zero actionable suggestions, insufficient suggestions for topic modeling, topic modeling failure (preserving classifications), classification failure (with retry and zero fabricated counts), and NLP unavailable.
 - A persistent **Synthetic demo** banner remains visible across all tabs, and the mock provider rejects any live Facebook batch lacking a registered fixture ID. Demo sessions stay in memory and do not overwrite live `chrome.storage.session` runs.
 
+### Optional full-page analysis view (Phase 5)
+
+From any completed result in the side panel (live collection or synthetic demo), click **Open in full view** to open `index.html?view=full` in a regular Chrome tab.
+
+- Shares the exact active session via trusted `chrome.storage.session` (never placing comment text or post payloads in the URL) and never repeats Facebook collection.
+- Carries forward the active tab, search query, and filters into a wide split-pane workspace (two-column **Overview**, sticky filter rail in **Comments**, and split topic list + supporting comments in **Topics**).
+- Pins the opened run ID so clearing or replacing the session shows an explicit **Session unavailable** or **A newer session is active** notice rather than silently swapping posts.
+
 ### Diagnostics and safety
 
 - Shares alone request optional `webRequest` permission. The worker checks one credential-free redirect without following it, then starts a separate guarded navigation to the verified permalink. If verification fails, supply the direct permalink. Resolution is bounded to ten seconds and included in elapsed time.

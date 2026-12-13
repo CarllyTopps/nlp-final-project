@@ -149,13 +149,26 @@ export function failedAnalysis(
   };
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNonNegInt = (n: unknown): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+const validSources = new Set<AnalysisSource>(['model', 'synthetic_demo', 'none']);
+const validStatuses = new Set<AnalysisStatus>(['complete', 'failed', 'unavailable']);
+const validTopicStatuses = new Set<TopicAvailability>(['available', 'insufficient_input', 'failed', 'unavailable']);
 
 export function validateAnalysisRequest(request: AnalysisRequest): string | null {
-  if (!request || request.schemaVersion !== 1) return 'Unsupported analysis request version.';
-  if (!request.batch || request.batch.schemaVersion !== 1) return 'Invalid collection batch version.';
-  if (typeof request.scope?.includeRepliesInAnalysis !== 'boolean') return 'Invalid reply analysis scope.';
+  if (!isRecord(request) || request.schemaVersion !== 1) return 'Unsupported analysis request version.';
+  if (!isRecord(request.batch) || request.batch.schemaVersion !== 1) return 'Invalid collection batch version.';
+  if (!Array.isArray(request.batch.comments) || !isRecord(request.batch.coverage)) {
+    return 'Malformed collection batch payload.';
+  }
+  if (!isRecord(request.scope) || typeof request.scope.includeRepliesInAnalysis !== 'boolean') {
+    return 'Invalid reply analysis scope.';
+  }
+  if (request.fixtureId !== undefined && (typeof request.fixtureId !== 'string' || !request.fixtureId.trim())) {
+    return 'Invalid fixture identifier.';
+  }
   if (request.batch.status === 'failed') return 'Cannot analyze a failed collection batch.';
   if (request.batch.comments.length !== request.batch.coverage.collected) {
     return 'Collection batch count mismatch.';
@@ -167,17 +180,44 @@ export function validateAnalysisResult(
   result: AnalysisResult,
   request: AnalysisRequest,
 ): string | null {
-  if (!result || result.schemaVersion !== 1) return 'Unsupported analysis result version.';
+  const reqErr = validateAnalysisRequest(request);
+  if (reqErr) return reqErr;
+  if (!isRecord(result) || result.schemaVersion !== 1) return 'Unsupported analysis result version.';
+  if (typeof result.providerVersion !== 'string' || !result.providerVersion.trim()) {
+    return 'Missing analysis provider version.';
+  }
+  if (!validSources.has(result.source)) return 'Unsupported analysis source.';
+  if (!validStatuses.has(result.status)) return 'Unsupported analysis status.';
   if (result.postRef !== request.batch.postRef) return 'Analysis post reference does not match the batch.';
-  if (result.scope?.includeRepliesInAnalysis !== request.scope.includeRepliesInAnalysis) {
+  if (!isRecord(result.scope) || result.scope.includeRepliesInAnalysis !== request.scope.includeRepliesInAnalysis) {
     return 'Analysis reply scope does not match the request.';
   }
   // Never permit synthetic demo results to attach to live Facebook batches.
   if (result.source === 'synthetic_demo' && !request.fixtureId) {
     return 'Synthetic demonstration results cannot be applied to live Facebook collections.';
   }
+
+  // Validate capabilities and reject inconsistent confidence flags.
+  if (!isRecord(result.capabilities)
+      || typeof result.capabilities.supportsConfidence !== 'boolean'
+      || typeof result.capabilities.confidenceCalibrated !== 'boolean') {
+    return 'Malformed analysis capability flags.';
+  }
+  if (result.capabilities.confidenceCalibrated && !result.capabilities.supportsConfidence) {
+    return 'Calibrated confidence cannot be enabled when confidence scores are unsupported.';
+  }
+
+  if (!Array.isArray(result.classifications)) return 'Malformed classifications list.';
+  if (!isRecord(result.topics)
+      || !validTopicStatuses.has(result.topics.status)
+      || typeof result.topics.overlappingAssignments !== 'boolean'
+      || !Array.isArray(result.topics.items)
+      || !Array.isArray(result.topics.unassignedCommentRefs)) {
+    return 'Malformed topic analysis payload.';
+  }
+
   const { counts } = result;
-  if (!counts
+  if (!isRecord(counts)
       || !isNonNegInt(counts.collected)
       || !isNonNegInt(counts.analyzed)
       || !isNonNegInt(counts.actionable)
@@ -200,15 +240,22 @@ export function validateAnalysisResult(
   if (expectedRate === null) {
     if (counts.actionableRate !== null) return 'Actionable rate must be null when analyzed is zero.';
   } else if (typeof counts.actionableRate !== 'number'
+      || !Number.isFinite(counts.actionableRate)
       || Math.abs(counts.actionableRate - expectedRate) > 1e-6) {
-    return 'Actionable rate does not equal actionable / analyzed.';
+    return 'Actionable rate must be a finite number equal to actionable / analyzed.';
   }
 
   if (result.status !== 'complete') {
-    if (counts.analyzed !== 0 || result.classifications.length !== 0 || result.topics.items.length !== 0) {
+    if (counts.analyzed !== 0
+        || result.classifications.length !== 0
+        || result.topics.items.length !== 0
+        || result.topics.unassignedCommentRefs.length !== 0
+        || result.topics.status === 'available') {
       return 'Failed or unavailable analysis must not expose classification counts or topics.';
     }
-    if (!result.issue?.code || !result.issue?.message) {
+    if (!isRecord(result.issue)
+        || typeof result.issue.code !== 'string' || !result.issue.code.trim()
+        || typeof result.issue.message !== 'string' || !result.issue.message.trim()) {
       return 'Failed or unavailable analysis must include a user-safe issue.';
     }
     return null;
@@ -227,6 +274,9 @@ export function validateAnalysisResult(
   let actionableCount = 0;
   let otherCount = 0;
   for (const item of result.classifications) {
+    if (!isRecord(item) || typeof item.commentRef !== 'string') {
+      return 'Malformed classification entry.';
+    }
     const sourceComment = batchByRef.get(item.commentRef);
     if (!sourceComment) return `Classification references unknown comment ${item.commentRef}.`;
     if (seenRefs.has(item.commentRef)) return `Duplicate classification for ${item.commentRef}.`;
@@ -257,7 +307,16 @@ export function validateAnalysisResult(
   const { topics } = result;
   if (topics.status !== 'available') {
     if (topics.items.length !== 0) return 'Unavailable topic analysis must not include topic groups.';
-    if (!topics.reason?.trim()) return 'Unavailable topic analysis must provide a reason.';
+    if (typeof topics.reason !== 'string' || !topics.reason.trim()) {
+      return 'Unavailable topic analysis must provide a reason.';
+    }
+    const seenUnassigned = new Set<string>();
+    for (const ref of topics.unassignedCommentRefs) {
+      if (typeof ref !== 'string' || !actionableRefs.has(ref) || seenUnassigned.has(ref)) {
+        return 'Invalid unassigned reference in unavailable topic result.';
+      }
+      seenUnassigned.add(ref);
+    }
     return null;
   }
 
@@ -268,17 +327,20 @@ export function validateAnalysisResult(
   const topicIds = new Set<string>();
   const assignedRefs = new Set<string>();
   for (const topic of topics.items) {
-    if (!topic.topicId || topicIds.has(topic.topicId) || !topic.label.trim()) {
+    if (!isRecord(topic) || typeof topic.topicId !== 'string' || !topic.topicId.trim()
+        || topicIds.has(topic.topicId) || typeof topic.label !== 'string' || !topic.label.trim()) {
       return 'Invalid or duplicate topic definition.';
     }
-    if (!topic.keywords.length || !topic.commentRefs.length) {
-      return `Topic ${topic.topicId} must include keywords and supporting comments.`;
+    if (!Array.isArray(topic.keywords) || !topic.keywords.length
+        || !topic.keywords.every(kw => typeof kw === 'string' && kw.trim())
+        || !Array.isArray(topic.commentRefs) || !topic.commentRefs.length) {
+      return `Topic ${topic.topicId} must include valid keywords and supporting comments.`;
     }
     topicIds.add(topic.topicId);
     const localRefs = new Set<string>();
     for (const ref of topic.commentRefs) {
-      if (!actionableRefs.has(ref)) {
-        return `Topic ${topic.topicId} references non-actionable comment ${ref}.`;
+      if (typeof ref !== 'string' || !actionableRefs.has(ref)) {
+        return `Topic ${topic.topicId} references non-actionable comment ${String(ref)}.`;
       }
       if (localRefs.has(ref)) return `Topic ${topic.topicId} repeats comment ${ref}.`;
       if (!topics.overlappingAssignments && assignedRefs.has(ref)) {
@@ -291,8 +353,8 @@ export function validateAnalysisResult(
 
   const unassignedSet = new Set<string>();
   for (const ref of topics.unassignedCommentRefs) {
-    if (!actionableRefs.has(ref) || assignedRefs.has(ref) || unassignedSet.has(ref)) {
-      return `Invalid unassigned actionable reference ${ref}.`;
+    if (typeof ref !== 'string' || !actionableRefs.has(ref) || assignedRefs.has(ref) || unassignedSet.has(ref)) {
+      return `Invalid unassigned actionable reference ${String(ref)}.`;
     }
     unassignedSet.add(ref);
   }

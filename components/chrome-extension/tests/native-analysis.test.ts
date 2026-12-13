@@ -140,6 +140,47 @@ test('validator rejects synthetic leakage onto live runs, count mismatches, excl
     status: 'failed',
     issue: { code: 'err', message: 'Failed' },
   }), request));
+
+  // Non-finite actionableRate values (including JS NaN comparison trap) must fail validation.
+  for (const badRate of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.ok(validateAnalysisResult(mutate({
+      counts: { ...valid.counts, actionableRate: badRate },
+    }), request), `Expected non-finite rate ${String(badRate)} to fail`);
+  }
+
+  // Inconsistent confidence capability flags must fail validation.
+  assert.ok(validateAnalysisResult(mutate({
+    capabilities: { supportsConfidence: false, confidenceCalibrated: true },
+  }), request));
+  assert.ok(validateAnalysisResult(mutate({
+    capabilities: { supportsConfidence: 'yes' as unknown as boolean, confidenceCalibrated: false },
+  }), request));
+
+  // Malformed response shapes must return clean errors rather than throwing TypeError.
+  for (const malformed of [
+    null,
+    {},
+    { ...valid, classifications: null },
+    { ...valid, topics: null },
+    { ...valid, topics: { ...valid.topics, items: 'bad' } },
+    { ...valid, topics: { ...valid.topics, unassignedCommentRefs: null } },
+    { ...valid, capabilities: null },
+    { ...valid, classifications: [null, ...valid.classifications.slice(1)] },
+    { ...valid, topics: { ...valid.topics, items: [{ ...valid.topics.items[0], keywords: [''] }] } },
+    { ...valid, source: 'unknown_source' },
+    { ...valid, status: 'partial' },
+    { ...valid, providerVersion: '   ' },
+  ]) {
+    assert.equal(typeof validateAnalysisResult(malformed as unknown as AnalysisResult, request), 'string');
+  }
+
+  // Malformed requests must return clean errors rather than throwing.
+  assert.equal(typeof validateAnalysisRequest(null as unknown as AnalysisRequest), 'string');
+  assert.equal(typeof validateAnalysisRequest({ ...request, fixtureId: '   ' }), 'string');
+  assert.equal(typeof validateAnalysisRequest({
+    ...request,
+    batch: { ...request.batch, comments: null as unknown as AnalysisRequest['batch']['comments'] },
+  }), 'string');
 });
 
 test('mock provider honors AbortSignal cancellation', async () => {

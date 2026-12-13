@@ -106,7 +106,8 @@ export function parsePostUrl(input: string): PostTarget | null {
   ];
   for (const [surface, route, param] of queryForms) {
     const ids = url.searchParams.getAll(param);
-    if (path === route && ids.length === 1 && /^\d+$/.test(ids[0])) {
+    const idPattern = surface === 'regular' ? /^(?:\d+|pfbid[\da-zA-Z]+)$/ : /^\d+$/;
+    if (path === route && ids.length === 1 && idPattern.test(ids[0])) {
       const owners = url.searchParams.getAll('id');
       if (surface === 'regular' && (owners.length !== 1 || !/^\d+$/.test(owners[0]))) return null;
       const ending = route.endsWith('.php') ? '' : '/';

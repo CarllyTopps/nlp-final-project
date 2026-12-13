@@ -253,7 +253,7 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
   } else if (controls) {
     provider.plan = async (collected, actions) => {
       if (actions >= maxActions) return { stop: actionLimit };
-      const { next, diagnostics } = await controls.next(collected);
+      const { next, diagnostics } = await controls.next(collected, latest?.state === 'recognized');
       const scan = { phase: 'control_scan', ...diagnostics, eligibleAction: next?.kind ?? 'none' };
       const signature = JSON.stringify(scan);
       if (signature !== previousControls) {

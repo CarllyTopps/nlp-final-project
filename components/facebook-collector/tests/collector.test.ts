@@ -56,6 +56,21 @@ test('photo URL canonicalization retains one photo ID and rejects ambiguous or d
   assert.deepEqual(result.comments, []);
 });
 
+test('legacy post routes preserve an opaque post ID and numeric owner without accepting conflicting values', async () => {
+  const permalink = 'https://www.facebook.com/permalink.php?story_fbid=pfbidSynthetic778&id=101';
+  assert.deepEqual(parsePostUrl(permalink + '&rdid=synthetic'), {
+    id: 'pfbidSynthetic778', surface: 'regular', url: permalink,
+  });
+  assert.equal(parsePostUrl(permalink + '&story_fbid=pfbidOther'), null);
+  assert.equal(parsePostUrl(permalink.replace('id=101', 'id=unknown')), null);
+  const html = `<article role="article" aria-label="Comment by Synthetic">
+    <div dir="auto">A verified record</div><a href="/example/posts/pfbidSynthetic778?comment_id=1">1h</a>
+    </article>`;
+  const result = await collectFixture(permalink, html, { observationMs: 200 }, 'rendered');
+  assert.equal(result.postRef, permalink);
+  assert.equal(result.coverage.collected, 1);
+});
+
 test('photo adapter shares result format, retains orphan replies, and reports independent coverage', async () => {
   const html = await fixture('photo');
   const tops = await collectFixture(photoUrl, html);

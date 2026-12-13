@@ -137,6 +137,48 @@ test('opens a Reel comments dialog from a scoped icon button with an accessible 
   }
 });
 
+test('opens the on-screen direct Reel rail using the observed count label and player evidence', async () => {
+  const html = `<main>
+    <video width="200" height="100"></video>
+    <div role="button" aria-label="Comment, 14 comments" aria-expanded="false" id="opener">14</div>
+    <div role="button" aria-label="Comment, 3 comments" aria-expanded="false" id="offscreen" style="position:absolute;top:3000px">3</div>
+  </main>
+  <script>
+    document.querySelector('#opener').onclick = () => {
+      document.querySelector('#opener').setAttribute('aria-expanded', 'true');
+      document.querySelector('main').insertAdjacentHTML('beforeend', ${JSON.stringify(record(1, 'First'))});
+    };
+    document.querySelector('#offscreen').onclick = () => history.pushState({}, '', '/reel/999');
+  </script>`;
+  const cases = [
+    [html, ['First']],
+    [html.replace('<video width="200" height="100"></video>', ''), []],
+    [html.replace('<video width="200" height="100"></video>', '<video width="200" height="100"></video><video width="200" height="100"></video>'), []],
+    [html.replace('<main>', '<main><a href="/reel/999">Other Reel</a>'), []],
+    [html.replace(' style="position:absolute;top:3000px"', ''), []],
+  ] as const;
+  for (const [document, expected] of cases) {
+    const actions: string[] = [];
+    const result = await inspect(document, false, 5, { progress: (_, fields) => {
+      if (typeof fields.action === 'string') actions.push(fields.action);
+    } });
+    assert.deepEqual(result.comments.map(item => item.text), expected);
+    assert.deepEqual(actions, expected.length ? ['open_comments'] : []);
+  }
+});
+
+test('a Reel can open a panel without accepting unverifiable group-post comment permalinks', async () => {
+  const html = fixture('').replace(record(1, 'First'),
+    record(1, 'First').replace('/reel/404?comment_id=1', '/groups/synthetic/permalink/303?comment_id=1'));
+  const actions: string[] = [];
+  const result = await inspect(html, false, 5, { progress: (_, fields) => {
+    if (typeof fields.action === 'string') actions.push(fields.action);
+  } });
+  assert.deepEqual(actions, ['open_comments']);
+  assert.equal(result.issues[0].code, 'unrecognized_layout');
+  assert.deepEqual(result.comments, []);
+});
+
 test('discards observed records if loading displays a gate or changes the target', async () => {
   for (const [action, code] of [
     [`document.body.insertAdjacentHTML('beforeend', ${JSON.stringify(gate)});`, 'login_required'],

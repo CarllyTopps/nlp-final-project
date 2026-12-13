@@ -4,14 +4,19 @@ export type CommentAction = 'open_comments' | 'load_comments' | 'load_replies';
 
 // Runs inside the browser. Return element identity and intent without performing
 // the action. The caller owns deadlines and native interaction.
-export function findCommentControl({ target, includeReplies, acted }: {
-  target: PostTarget; includeReplies: boolean; acted: Node[];
+export function findCommentControl({ target, includeReplies, acted, allowLoading }: {
+  target: PostTarget; includeReplies: boolean; acted: Node[]; allowLoading: boolean;
 }) {
   const landmark = 'main, [role="main"], article, [role="article"], [role="dialog"]';
   const thread = '[aria-label="Comments" i]:is(section, [role="region"], dialog, [role="dialog"])';
   const reelDialog = 'dialog[open], [role="dialog"]';
   const visible = (element: Element) => element.getClientRects().length > 0
     && getComputedStyle(element).visibility === 'visible' && !element.closest('[hidden], [inert], [aria-hidden="true"]');
+  const onScreen = (element: Element) => {
+    const rect = element.getBoundingClientRect();
+    return visible(element) && rect.width > 0 && rect.height > 0
+      && rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight;
+  };
   const expected = new URL(target.url);
   const facebookLink = (link: HTMLAnchorElement) => {
     if (!URL.canParse(link.href)) return null;
@@ -42,12 +47,19 @@ export function findCommentControl({ target, includeReplies, acted }: {
     return null;
   };
   const postScopes = new Map<Element, boolean>();
+  const onScreenPostLinks: { element: HTMLAnchorElement; url: URL }[] = [];
   for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href]')) {
     if (!visible(link) || link.closest(thread)) continue;
     const url = postLink(link);
     const scope = url && strongestScope(link);
     if (url && scope) postScopes.set(scope, postScopes.get(scope) !== false && samePost(url));
+    if (url && onScreen(link)) onScreenPostLinks.push({ element: link, url });
   }
+  const reelAtTarget = target.surface === 'reel'
+    && ['https://www.facebook.com', 'https://facebook.com'].includes(location.origin)
+    && samePost(new URL(location.href));
+  const inViewPlayers = reelAtTarget ? [...document.querySelectorAll('video')].filter(onScreen) : [];
+  const playerMain = inViewPlayers.length === 1 ? inViewPlayers[0].closest('main, [role="main"]') : null;
   const verifiedPanels = new Map<Element, boolean>();
   const hasSameReelComments = (region: Element) => {
     const verified = verifiedPanels.get(region);
@@ -75,6 +87,7 @@ export function findCommentControl({ target, includeReplies, acted }: {
   const diagnostics = {
     openLabels: 0, loadLabels: 0, replyLabels: 0, missingPostScope: 0,
     missingPanelEvidence: 0, blockedOrDisabled: 0, ambiguous: false, alreadyTried: 0, verifiedReelPanel: 0,
+    verifiedReelOpener: 0, awaitingThread: 0,
   };
   for (const element of document.querySelectorAll<HTMLElement>('button, [role="button"]')) {
     if (!visible(element)) continue;
@@ -85,7 +98,8 @@ export function findCommentControl({ target, includeReplies, acted }: {
     const hasCommentName = /^(comment|comments|open comments|view comments|show comments)$/i.test(name);
     const hasReelCommentCount = target.surface === 'reel'
       && /^(?:\d[\d,.]*[km]? comments?|comments? \(?\d[\d,.]*[km]?\)?)$/i.test(name);
-    const kind = hasCommentName || hasReelCommentCount ? 'open_comments'
+    const reelRailOpener = target.surface === 'reel' && /^comment, \d[\d,.]*[km]? comments?$/i.test(name);
+    const kind = hasCommentName || hasReelCommentCount || reelRailOpener ? 'open_comments'
       : /^(view|show|see|load) (more|previous) comments$/i.test(name) ? 'load_comments'
       : includeReplies && /^(view|show|see|load) (more replies|\d+ repl(?:y|ies)|replies)$/i.test(name) ? 'load_replies'
       : null;
@@ -93,6 +107,10 @@ export function findCommentControl({ target, includeReplies, acted }: {
     if (kind === 'open_comments') diagnostics.openLabels++;
     else if (kind === 'load_comments') diagnostics.loadLabels++;
     else diagnostics.replyLabels++;
+    if (kind !== 'open_comments' && !allowLoading) {
+      diagnostics.awaitingThread++;
+      continue;
+    }
     if (element.closest('a, form, [role="alert"]')
         || element.matches(':disabled, [aria-disabled="true"]') || modal.some(dialog => !dialog.contains(element))) {
       diagnostics.blockedOrDisabled++;
@@ -102,22 +120,27 @@ export function findCommentControl({ target, includeReplies, acted }: {
     const postScope = scope ? postScopes.get(scope) : undefined;
     const region = element.closest(thread);
     const panel = region ?? element.closest(reelDialog);
+    const expanded = element.getAttribute('aria-expanded');
+    const confirmedReelOpener = reelRailOpener && playerMain !== null && element.closest('main, [role="main"]') === playerMain
+      && onScreen(element) && !element.hasAttribute('aria-controls') && expanded === 'false' && !panel
+      && ![...playerMain.querySelectorAll(thread)].some(visible)
+      && !onScreenPostLinks.some(({element: link, url}) => playerMain.contains(link) && !samePost(url));
     const reelPanel = kind === 'load_comments' && target.surface === 'reel' && postScope !== false
       && scope && panel && scope.contains(panel) && hasSameReelComments(panel)
       && ![...postScopes].some(([ancestor, matches]) => !matches && ancestor.contains(panel));
-    if (!scope || (postScope !== true && !reelPanel)) {
+    if (!scope || (postScope !== true && !reelPanel && !confirmedReelOpener)) {
       diagnostics.missingPostScope++;
       continue;
     }
     if (reelPanel) diagnostics.verifiedReelPanel++;
+    if (confirmedReelOpener) diagnostics.verifiedReelOpener++;
     const panelId = element.getAttribute('aria-controls');
     const controlled = panelId ? document.getElementById(panelId) : null;
-    const expanded = element.getAttribute('aria-expanded');
     const opensNewDialog = kind === 'open_comments' && target.surface === 'reel'
       && !element.hasAttribute('aria-controls') && element.getAttribute('aria-haspopup') === 'dialog'
       && (expanded === null || expanded === 'false') && ![...scope.querySelectorAll(thread)].some(visible);
     const hasPanel = kind === 'open_comments'
-      ? !region && (opensNewDialog || (expanded === 'false'
+      ? !region && (confirmedReelOpener || opensNewDialog || (expanded === 'false'
         && controlled?.matches(thread) && scope.contains(controlled) && !visible(controlled)))
       : reelPanel || (region && scope.contains(region));
     if (!hasPanel) {

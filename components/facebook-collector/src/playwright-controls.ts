@@ -16,11 +16,11 @@ export class PlaywrightCommentControls {
     this.includeReplies = includeReplies;
   }
 
-  async next(collected: number) {
+  async next(collected: number, allowLoading: boolean) {
     if (collected > this.lastCount) await this.dispose();
     this.lastCount = collected;
     const plan = await this.page.evaluateHandle(findCommentControl, {
-      target: this.target, includeReplies: this.includeReplies, acted: this.acted,
+      target: this.target, includeReplies: this.includeReplies, acted: this.acted, allowLoading,
     });
     try {
       const { kind, diagnostics } = await plan.evaluate(value => ({ kind: value.kind, diagnostics: value.diagnostics }));

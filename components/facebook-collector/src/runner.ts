@@ -12,12 +12,14 @@ import { finishBrowser, reportResult, waitForWindowClose } from './debug.ts';
 import type { DebugLog } from './debug.ts';
 import { launchCollectorProfile } from './profile.ts';
 import { PlaywrightCommentControls } from './playwright-controls.ts';
+import { inspectControlClicks } from './facebook/inspect-controls.ts';
 
 export { parsePostUrl };
 
 export interface CollectionRun {
   signal?: AbortSignal;
   progress?: DebugLog;
+  inspectControls?: DebugLog;
 }
 
 const cancelled: Issue = { code: 'cancelled', message: 'Collection was cancelled by the operator.' };
@@ -198,7 +200,10 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
   let nextActionAt = 0;
   const signal = run?.signal;
   const progress = run?.progress;
-  const controls = allowActions && maxActions > 0 ? new PlaywrightCommentControls(page, target, includeReplies) : undefined;
+  const inspect = run?.inspectControls;
+  const controls = !inspect && allowActions && maxActions > 0 ? new PlaywrightCommentControls(page, target, includeReplies) : undefined;
+  let probe: Awaited<ReturnType<typeof startProbe>> | undefined;
+  const startProbe = () => page.evaluateHandle(inspectControlClicks, target);
   debug?.('observation', { phase: 'started', observationMs, maxRecords, includeReplies });
   try {
     while (true) {
@@ -224,6 +229,16 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
         return failure(null, includeReplies, issue.code, issue.message);
       }
       if (snapshot.state === 'post_mismatch') return failure(null, includeReplies, 'post_mismatch', 'The rendered post did not match the requested post.');
+      if (inspect) {
+        if (!probe) {
+          probe = await startProbe();
+          inspect('observation', { phase: 'control_probe_ready', action: 'Click Comments, then click Load more once if available.' });
+        }
+        const clicks = await probe.evaluate(handle => handle.drain());
+        const moved = blockedNavigation() ?? checkPage(page.url(), target, includeReplies, fixture, debug);
+        if (moved) return moved;
+        for (const shape of clicks) inspect('observation', { phase: 'operator_control', ...shape });
+      }
       if (snapshot.state === 'recognized') {
         recognized = true;
         batch.observe(snapshot);
@@ -320,6 +335,10 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
     if (invalid) return invalid;
     return batch.finish(target, stop);
   } finally {
+    if (probe) {
+      await probe.evaluate(handle => handle.stop()).catch(() => undefined);
+      await probe.dispose();
+    }
     await controls?.dispose();
   }
 }

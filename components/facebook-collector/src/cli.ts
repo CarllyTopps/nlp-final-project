@@ -16,6 +16,7 @@ async function run(signal: AbortSignal): Promise<CollectionResult> {
       live: { type: 'boolean', default: false },
       debug: { type: 'boolean', default: false },
       progress: { type: 'boolean', default: false },
+      'inspect-controls': { type: 'boolean', default: false },
       'persistent-profile': { type: 'boolean', default: false },
       'authorized-post': { type: 'string' },
       'include-replies': { type: 'boolean', default: false },
@@ -25,9 +26,9 @@ async function run(signal: AbortSignal): Promise<CollectionResult> {
     },
   });
   if (positionals.length !== 1 || values.live === Boolean(values.fixture)
-      || (!values.live && (values['authorized-post'] !== undefined || values.debug || values['persistent-profile']))) {
+      || (!values.live && (values['authorized-post'] !== undefined || values.debug || values['persistent-profile'] || values['inspect-controls']))) {
     const result = emptyResult(null, values['include-replies']);
-    result.issues.push({ code: 'invalid_arguments', message: 'Provide one Facebook post URL with either --fixture <local HTML> or --live --authorized-post <permalink>. Use --debug and --persistent-profile only with --live.' });
+    result.issues.push({ code: 'invalid_arguments', message: 'Provide one Facebook post URL with either --fixture <local HTML> or --live --authorized-post <permalink>. Use --debug, --persistent-profile, and --inspect-controls only with --live.' });
     return result;
   }
   const budget = (value: string | undefined, fallback: number) =>
@@ -35,10 +36,13 @@ async function run(signal: AbortSignal): Promise<CollectionResult> {
   const options = {
     includeReplies: values['include-replies'],
     observationMs: budget(values['observation-ms'], offlineDefaults.observationMs),
-    maxActions: budget(values['max-actions'], offlineDefaults.maxActions),
+    maxActions: values['inspect-controls'] ? 0 : budget(values['max-actions'], offlineDefaults.maxActions),
     maxRecords: budget(values['max-records'], offlineDefaults.maxRecords),
   };
-  const control: CollectionRun = { signal, progress: values.progress ? terminalDebugLog : undefined };
+  const control: CollectionRun = {
+    signal, progress: values.progress ? terminalDebugLog : undefined,
+    inspectControls: values['inspect-controls'] ? terminalDebugLog : undefined,
+  };
   if (values.live) {
     return collectLive(positionals[0], values['authorized-post'] ?? '', options, values.debug ? terminalDebugLog : undefined,
       values['persistent-profile'], control);

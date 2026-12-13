@@ -1,10 +1,25 @@
 /// <reference types="vite/client" />
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ScanText, ChevronDown, ShieldCheck, ArrowRight } from 'lucide-react';
-import { cleanShare, parseLinkedTarget } from '../../facebook-collector/src/linked-target.ts';
-import { host, limits, shareGrant, type Run } from './protocol.ts';
+import { ScanText, ShieldCheck } from 'lucide-react';
+import type { Run } from './protocol.ts';
+import { CommentsTab } from './CommentsTab.tsx';
+import { OverviewTab } from './OverviewTab.tsx';
+import { AnalyzeForm, FailedView, RunningView, SourceBar } from './RunStates.tsx';
+import { TopicsTab } from './TopicsTab.tsx';
+import {
+  indexComments,
+  summarizeOutcome,
+  type ExplorerTab,
+  type KindFilter,
+} from './view-model.ts';
 import styles from './panel.module.css';
+
+const TABS: readonly { id: ExplorerTab; label: string }[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'comments', label: 'Comments' },
+  { id: 'topics', label: 'Topics' },
+];
 
 function useRun() {
   const [run, setRun] = useState<Run>();
@@ -29,127 +44,181 @@ function useRun() {
   return run;
 }
 
-const seconds = (ms: number) => (ms / 1000).toFixed(2) + ' s';
-const actionLabels: Record<string, string> = {
-  verify_photo: 'Verifying photo post identity',
-  open_comments: 'Opening comment section',
-  load_comments: 'Loading more comments',
-  load_replies: 'Loading comment replies',
-  show_original: 'Switching translated text to original',
-  expand_text: 'Expanding truncated comment text',
-  scroll_comments: 'Scrolling comment panel',
-};
-function Progress({ run }: { run: Run }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (run.result) return;
-    const timer = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(timer);
-  }, [run.result]);
-  const result = run.result;
-  const title = result ? (result.status === 'partial' ? 'Partial collection' : 'Collection stopped')
-    : run.stage === 'opening' ? 'Opening post…' : run.stage === 'cancelling' ? 'Stopping…' : 'Collecting comments…';
-  return <section>
-    <p className={styles.label}>{run.target.surface} · {run.foreground ? 'Foreground' : 'Background'} tab</p>
-    <h2 role="status">{title}</h2>
-    <div className={styles.stats}>
-      <div><strong>{run.collected}</strong>{result ? 'Collected' : 'Observed'}</div>
-      <div><strong>{run.actions} / {run.options.maxActions}</strong>Actions</div>
-      <div><strong>{seconds(run.elapsedMs ?? Math.max(0, now - run.started))}</strong>Elapsed</div>
-    </div>
-    {!result && <p>{(run.action && actionLabels[run.action]) ?? run.action?.replaceAll('_', ' ') ?? 'Checking access and thread identity'}</p>}
-    {result && <>
-      {result.issues.map(issue => <p key={issue.code} className={styles.notice}>{issue.message}</p>)}
-      {result.status !== 'failed' && <>
-        <p>{result.coverage.topLevel.collected} top-level · {run.options.includeReplies
-          ? result.coverage.replies.collected + ' replies' : 'Replies excluded'} · Eligible total unknown</p>
-        <p>Analysis unavailable. No NLP model is connected.</p>
-      </>}
-      <details>
-        <summary>Collection details <ChevronDown size={16}/></summary>
-        {run.resolutionMs !== undefined && <p>Share resolved · {seconds(run.resolutionMs)}</p>}
-        <p>First observation · {run.firstMs === null ? 'None' : seconds(run.firstMs)}</p>
-        <p>Skipped · {result.coverage.skippedCandidates} · Duplicates · {result.coverage.duplicatesSuppressed}</p>
-        <p>Top-level · {result.coverage.topLevel.state} · Replies · {result.coverage.replies.state}</p>
-        <code>{result.issues.map(issue => issue.code).join(' · ')}</code>
-      </details>
-      {!!result.comments.length && <details>
-        <summary>Inspect {result.comments.length} comments <ChevronDown size={16}/></summary>
-        {result.comments.map(item => <article key={item.commentRef}>
-          <small>{item.commentRef}{item.kind === 'reply' && ' · Reply to ' + (item.parentRef ?? 'unknown parent')}</small>
-          <p>{item.text}</p>
-        </article>)}
-      </details>}
-    </>}
-  </section>;
-}
-
 function App() {
   const run = useRun();
-  const [busy, setBusy] = useState(false);
-  const [manual, setManual] = useState(false);
   const [error, setError] = useState('');
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const url = String(data.get('url')).trim();
-    const share = cleanShare(url);
-    if (!share && !parseLinkedTarget(url)) {
-      setError('Use a direct Facebook post permalink or a /share/p/, /share/r/, or /share/v/ link.');
-      return;
+  const [tab, setTab] = useState<ExplorerTab>('overview');
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState<KindFilter>('all');
+  const scrollAreaRef = useRef<HTMLDivElement | null>(null);
+  const scrollPositions = useRef<Record<ExplorerTab, number>>({
+    overview: 0,
+    comments: 0,
+    topics: 0,
+  });
+
+  // Reset explorer state whenever a new run begins or session clears.
+  const runId = run?.id;
+  useEffect(() => {
+    setTab('overview');
+    setQuery('');
+    setKind('all');
+    scrollPositions.current = { overview: 0, comments: 0, topics: 0 };
+  }, [runId]);
+
+  const outcome = useMemo(
+    () => (run?.result ? summarizeOutcome(run) : null),
+    [run],
+  );
+  const commentIndex = useMemo(
+    () => indexComments(run?.result?.comments ?? []),
+    [run?.result?.comments],
+  );
+
+  function switchTab(next: ExplorerTab) {
+    if (next === tab) return;
+    if (scrollAreaRef.current) {
+      scrollPositions.current[tab] = scrollAreaRef.current.scrollTop;
     }
-    setBusy(true);
-    setError('');
-    try {
-      if (!await chrome.permissions.request(share ? shareGrant : host)) {
-        setError(share ? 'Allow share destination verification or use a direct permalink.' : 'Allow Facebook site access to start collection.');
-        return;
+    setTab(next);
+    requestAnimationFrame(() => {
+      if (scrollAreaRef.current) {
+        scrollAreaRef.current.scrollTop = scrollPositions.current[next] ?? 0;
       }
-      const options = manual ? {
-        includeReplies: data.has('replies'), maxActions: Number(data.get('actions')),
-        observationMs: Number(data.get('seconds')) * 1000, maxRecords: Number(data.get('records')),
-      } : { ...limits, includeReplies: data.has('replies') };
-      const started = await chrome.runtime.sendMessage({
-        type: 'start', authorizedUrl: url, foreground: data.has('foreground'), automatic: !manual, url, options,
-      });
-      if (started === true) setManual(false);
-      if (started?.issue) setError(started.issue.message);
-      else if (!started) setError('Could not start. Check site access, limits and any existing run.');
-    } catch {
-      setError('Chrome could not open the collection tab. Check extension permissions.');
-    } finally { setBusy(false); }
+    });
   }
+
+  function handleTabKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    const currentIndex = TABS.findIndex(item => item.id === tab);
+    let nextIndex = -1;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % TABS.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + TABS.length) % TABS.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = TABS.length - 1;
+    if (nextIndex === -1) return;
+    event.preventDefault();
+    const nextTab = TABS[nextIndex].id;
+    switchTab(nextTab);
+    document.getElementById(`tab-${nextTab}`)?.focus();
+  }
+
   async function command(type: 'cancel' | 'clear') {
     setError('');
     const ok = await chrome.runtime.sendMessage({ type, id: run?.id }).catch(() => false);
     if (!ok) setError('The run changed. Reopen the panel to see its current state.');
   }
-  return <main>
-    <header><ScanText size={25}/><b>CivicLens</b><small>Collector</small></header>
-    {!run ? <form onSubmit={submit}>
-      <h1>Analyze a Facebook post</h1>
-      <p>Collect eligible comments in a background tab. This build collects text only.</p>
-      <label>Facebook post URL<input type="url" name="url" required placeholder="https://www.facebook.com/…"/></label>
-      <label><input type="checkbox" name="replies"/>Include replies</label>
-      <details><summary>Advanced settings <ChevronDown size={16}/></summary>
-        <label><input type="checkbox" name="foreground"/>Open in foreground for troubleshooting</label>
-        <label><input type="checkbox" name="manual" checked={manual} onChange={e => setManual(e.target.checked)}/>Set custom limits</label>
-        {manual ? <>
-          <label>Seconds<input name="seconds" type="number" min="1" max={limits.observationMs/1000} required defaultValue="45"/></label>
-          <label>Actions<input name="actions" type="number" min="0" max={limits.maxActions} required defaultValue="15"/></label>
-          <label>Records<input name="records" type="number" min="1" max={limits.maxRecords} required defaultValue="100"/></label>
-        </> : <p>Automatic · Stops on stalls or safety limits of {limits.observationMs / 1000} seconds, {limits.maxActions} actions or {limits.maxRecords} records.</p>}
-      </details>
-      <p>By clicking Analyze, you confirm permission to open this link and its destination and automatically load the selected comments.</p>
-      <button disabled={busy}>{busy ? 'Preparing…' : 'Analyze'} <ArrowRight size={17}/></button>
-    </form> : <>
-      <Progress run={run}/>
-      {run.result ? <button onClick={() => command('clear')}>Clear results</button>
-        : <button disabled={run.stage === 'cancelling'} onClick={() => command('cancel')}>Cancel collection</button>}
-    </>}
-    {error && <p role="alert" className={styles.notice}>{error}</p>}
-    <footer><ShieldCheck size={17}/>Local session only · Collection tab closes when finished</footer>
-  </main>;
+
+  const hasResult = Boolean(run?.result && outcome);
+  const showExplorerTabs = Boolean(hasResult && run!.result!.status !== 'failed');
+
+  return (
+    <div className={styles.shell}>
+      <header className={styles.appHeader}>
+        <div className={styles.brand}>
+          <ScanText size={21} aria-hidden="true" />
+          <b>CivicLens</b>
+        </div>
+        <small className={styles.headerMeta}>
+          {showExplorerTabs ? 'Comment Explorer' : 'Collector'}
+        </small>
+      </header>
+
+      {hasResult && run && outcome && (
+        <SourceBar run={run} outcome={outcome} onClear={() => command('clear')} />
+      )}
+
+      {showExplorerTabs && run?.result && (
+        <nav className={styles.tabBar} aria-label="Results sections">
+          <div role="tablist" className={styles.tabList} onKeyDown={handleTabKeyDown}>
+            {TABS.map(item => {
+              const selected = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  id={`tab-${item.id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls={`panel-${item.id}`}
+                  tabIndex={selected ? 0 : -1}
+                  className={`${styles.tabBtn} ${selected ? styles.tabActive : ''}`}
+                  onClick={() => switchTab(item.id)}
+                >
+                  {item.label}
+                  {item.id === 'comments' && (
+                    <span className={styles.tabCount}>{run.result!.coverage.collected}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+
+      <main ref={scrollAreaRef} className={styles.scrollArea}>
+        {!run && <AnalyzeForm onError={setError} />}
+
+        {run && !run.result && (
+          <RunningView run={run} onCancel={() => command('cancel')} />
+        )}
+
+        {hasResult && run?.result && outcome && run.result.status === 'failed' && (
+          <FailedView outcome={outcome} onClear={() => command('clear')} />
+        )}
+
+        {showExplorerTabs && run?.result && outcome && (
+          <div
+            id={`panel-${tab}`}
+            role="tabpanel"
+            aria-labelledby={`tab-${tab}`}
+            className={styles.tabPanel}
+          >
+            {tab === 'overview' && (
+              <OverviewTab
+                run={run}
+                outcome={outcome}
+                analysis={null}
+                unlinkedReplies={commentIndex.unlinkedReplies}
+                onOpenComments={() => switchTab('comments')}
+                onOpenTopics={() => switchTab('topics')}
+                onAnalyzeAnother={() => command('clear')}
+              />
+            )}
+            {tab === 'comments' && (
+              <CommentsTab
+                index={commentIndex}
+                includeReplies={run.options.includeReplies}
+                topLevelCount={run.result.coverage.topLevel.collected}
+                repliesCount={run.result.coverage.replies.collected}
+                query={query}
+                kind={kind}
+                onQueryChange={setQuery}
+                onKindChange={setKind}
+              />
+            )}
+            {tab === 'topics' && (
+              <TopicsTab
+                collectedCount={run.result.coverage.collected}
+                analysis={null}
+                onOpenComments={() => switchTab('comments')}
+              />
+            )}
+          </div>
+        )}
+
+        {error && (
+          <p role="alert" className={styles.alertBox}>
+            {error}
+          </p>
+        )}
+      </main>
+
+      <footer className={styles.appFooter}>
+        <ShieldCheck size={15} aria-hidden="true" />
+        <span>Local session only · Background tab closes when finished</span>
+      </footer>
+    </div>
+  );
 }
 
-createRoot(document.getElementById('root')!).render(<App/>);
+createRoot(document.getElementById('root')!).render(<App />);

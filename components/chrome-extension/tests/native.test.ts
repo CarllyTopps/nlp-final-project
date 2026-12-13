@@ -262,7 +262,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
       const closedResult = await finish();
       assert.equal(closedResult.status, 'failed');
       assert.equal(closedResult.comments.length, 0);
-      assert.match(closedResult.issues[0]?.code ?? '', /^(?:tab_closed|document_changed)$/);
+      assert.match(closedResult.issues[0]?.code ?? '', /^(?:tab_closed|tab_interrupted|document_changed)$/);
 
       // Reconcile recovers if the worker missed a deadline while suspended.
       html = '<main>' + article() + '</main>';

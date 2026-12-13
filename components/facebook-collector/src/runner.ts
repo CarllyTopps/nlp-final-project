@@ -14,10 +14,13 @@ import { PlaywrightCommentControls } from './playwright-controls.ts';
 import { inspectControlClicks } from './facebook/inspect-controls.ts';
 import { actionLimit, cancelled, collectFromProvider } from './provider.ts';
 import type { CollectionProvider } from './provider.ts';
+import { parseLinkedTarget, resolveLinkedTarget } from './linked-target.ts';
+import { createPanelSession } from './facebook/panel.ts';
 
 export { parsePostUrl };
 
 export interface CollectionRun {
+  linkedPanel?: boolean;
   signal?: AbortSignal;
   progress?: DebugLog;
   inspectControls?: DebugLog;
@@ -53,7 +56,7 @@ export async function collectFixture(url: string, html: string, overrides: Parti
   mode: 'synthetic' | 'rendered' | 'rendered-actions' = 'synthetic', run?: CollectionRun): Promise<CollectionResult> {
   const options = { ...offlineDefaults, ...overrides };
   const { includeReplies } = options;
-  const target = parsePostUrl(url);
+  const target = run?.linkedPanel ? parseLinkedTarget(url) : parsePostUrl(url);
   if (!validOptions(options)) {
     return failure(null, includeReplies === true, 'invalid_budget', 'Choose valid action, record, and observation budgets.');
   }
@@ -89,22 +92,41 @@ export async function collectLive(url: string, authorizedPost: string, overrides
   debug?: DebugLog, persistentProfile = false, control?: CollectionRun) {
   const options = { ...offlineDefaults, ...overrides };
   const { includeReplies } = options;
-  const target = parsePostUrl(url);
-  const authorized = target !== null && parsePostUrl(authorizedPost)?.url === target.url;
-  debug?.('preflight', { surface: target?.surface ?? 'unknown', authorized, persistentProfile });
   if (!validOptions(options)) {
     return reportResult(failure(null, includeReplies === true, 'invalid_budget', 'Choose valid action, record, and observation budgets.'), debug);
   }
+  const linked = control?.linkedPanel;
+  const resolved = linked && !control?.signal?.aborted ? await resolveLinkedTarget(url, authorizedPost, control?.signal) : undefined;
+  if (control?.signal?.aborted) return reportResult(failure(null, includeReplies, cancelled.code, cancelled.message), debug);
+  if (resolved && 'issue' in resolved) return reportResult(failure(null, includeReplies, resolved.issue.code, resolved.issue.message), debug);
+  const target = resolved?.target ?? parsePostUrl(url);
+  const authorized = target !== null && (linked ? authorizedPost === url : parsePostUrl(authorizedPost)?.url === target.url);
+  debug?.('preflight', { surface: target?.surface ?? 'unknown', authorized, persistentProfile, ...(linked && { linkedPanel: true }) });
+  if (linked && target) control?.progress?.('navigation', { phase: 'resolved', surface: target.surface,
+    group: target.url.includes('/groups/'), share: url.includes('/share/') });
   if (!target) return reportResult(failure(null, includeReplies, 'invalid_target', 'The URL is not a recognized Facebook post permalink.'), debug);
   if (!authorized) {
     return reportResult(failure(null, includeReplies, 'authorization_required', 'Provide the exact post permalink you are authorized to collect.'), debug);
   }
-  if (control?.signal?.aborted) {
-    return reportResult(failure(null, includeReplies, cancelled.code, cancelled.message), debug);
-  }
   const run = async (context: BrowserContext, page: Page) => {
     debug?.('navigation', { phase: 'opening_post', timeoutMs: 15_000 });
     let blockedNavigation: CollectionResult | undefined;
+    if (linked) {
+      // Playwright routes see only the first request of a redirect chain.
+      // Guard each main document hop before Chromium sends it. Do not inspect subresource data.
+      const session = await context.newCDPSession(page);
+      const { frameTree } = await session.send('Page.getFrameTree');
+      session.on('Fetch.requestPaused', ({ frameId, requestId, request }) => {
+        if (frameId === frameTree.frame.id) {
+          blockedNavigation ??= checkPage(request.url, target, includeReplies, false, debug, true);
+        }
+        const pending = blockedNavigation
+          ? session.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' })
+          : session.send('Fetch.continueRequest', { requestId });
+        void pending.catch(() => undefined);
+      });
+      await session.send('Fetch.enable', { patterns: [{ resourceType: 'Document', requestStage: 'Request' }] });
+    }
     await context.route('**/*', async route => {
       const request = route.request();
       if (!request.isNavigationRequest()) return route.continue();
@@ -113,7 +135,7 @@ export async function collectLive(url: string, authorizedPost: string, overrides
       if (!frame) return route.abort();
       if (frame.parentFrame()) return route.continue();
       if (frame !== page.mainFrame()) return route.abort();
-      const invalid = checkPage(request.url(), target, includeReplies, false, debug);
+      const invalid = checkPage(request.url(), target, includeReplies, false, debug, linked);
       if (!invalid) return route.continue();
       blockedNavigation = invalid;
       await route.abort();
@@ -169,10 +191,11 @@ export async function collectLive(url: string, authorizedPost: string, overrides
   }
 }
 
-function checkPage(url: string, target: PostTarget, includeReplies: boolean, fixture: boolean, debug?: DebugLog): CollectionResult | undefined {
+function checkPage(url: string, target: PostTarget, includeReplies: boolean, fixture: boolean, debug?: DebugLog, linked = false): CollectionResult | undefined {
   if (fixture && url === target.url) return undefined;
   const current = parsePostUrl(url);
-  if (!fixture && current?.surface === target.surface && current.id === target.id) return undefined;
+  if (!fixture && (linked ? parseLinkedTarget(url)?.url === target.url
+    : current?.surface === target.surface && current.id === target.id)) return undefined;
   const signal = fixture ? undefined : routeAccessSignal(url);
   if (signal) {
     debug?.('navigation', { phase: 'blocked', signal });
@@ -189,6 +212,7 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
   const { includeReplies, maxActions } = options;
   const progress = run?.progress;
   const inspect = run?.inspectControls;
+  const panel = run?.linkedPanel && !adapter ? await page.evaluateHandle(createPanelSession, { target, includeReplies }) : undefined;
   const controls = !inspect && allowActions && maxActions > 0 ? new PlaywrightCommentControls(page, target, includeReplies) : undefined;
   const startProbe = () => page.evaluateHandle(inspectControlClicks, target);
   let probe: Awaited<ReturnType<typeof startProbe>> | undefined;
@@ -197,11 +221,11 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
   let previousDiagnostic = '';
   let previousControls = '';
   const provider: CollectionProvider = {
-    checkTarget: () => (blockedNavigation() ?? checkPage(page.url(), target, includeReplies, fixture, debug))?.issues[0],
+    checkTarget: () => (blockedNavigation() ?? checkPage(page.url(), target, includeReplies, fixture, debug, run?.linkedPanel))?.issues[0],
     async observe() {
       latest = adapter
         ? await page.evaluate(adapter.read, { adapter: adapter.layout, postId: target.id, includeReplies })
-        : await page.evaluate(readFacebookThread, { target, includeReplies });
+        : await page.evaluate(readFacebookThread, { target, includeReplies, panel });
       if (debug) {
         const fields = {
           state: latest.state,
@@ -253,6 +277,16 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
   } else if (controls) {
     provider.plan = async (collected, actions) => {
       if (actions >= maxActions) return { stop: actionLimit };
+      if (panel && sawThread) {
+        if (latest?.state !== 'recognized') return {};
+        const kind = await panel.evaluate(session => session.plan());
+        if (!kind) return {};
+        return { action: { kind, perform: async () => {
+          if (provider.checkTarget() || run?.signal?.aborted || !await panel.evaluate(session => session.perform())) {
+            throw new Error('Changed panel');
+          }
+        } } };
+      }
       const { next, diagnostics } = await controls.next(collected, latest?.state === 'recognized');
       const scan = { phase: 'control_scan', ...diagnostics, eligibleAction: next?.kind ?? 'none' };
       const signature = JSON.stringify(scan);
@@ -262,7 +296,12 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
         previousControls = signature;
       }
       return next ? {
-        action: { kind: next.kind, perform: timeout => next.element.click({ timeout: Math.min(750, timeout) }) },
+        action: { kind: next.kind, perform: async timeout => {
+          if (panel && diagnostics.verifiedReelOpener) {
+            await panel.evaluate((session, button) => session.arm(button as Element), next.element);
+          }
+          await next.element.click({ timeout: Math.min(750, timeout) });
+        } },
       } : {};
     };
   }
@@ -277,5 +316,6 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
       await probe.dispose();
     }
     await controls?.dispose();
+    await panel?.dispose();
   }
 }

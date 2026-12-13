@@ -15,6 +15,7 @@ async function run(signal: AbortSignal): Promise<CollectionResult> {
       fixture: { type: 'string' },
       'rendered-fixture': { type: 'boolean', default: false },
       live: { type: 'boolean', default: false },
+      'linked-panel': { type: 'boolean', default: false },
       debug: { type: 'boolean', default: false },
       progress: { type: 'boolean', default: false },
       'inspect-controls': { type: 'boolean', default: false },
@@ -27,6 +28,7 @@ async function run(signal: AbortSignal): Promise<CollectionResult> {
     },
   });
   if (positionals.length !== 1 || values.live === Boolean(values.fixture)
+      || (values['linked-panel'] && (values['inspect-controls'] || (!values.live && !values['rendered-fixture'])))
       || (values['rendered-fixture'] && !values.fixture)
       || (!values.live && (values['authorized-post'] !== undefined || values.debug || values['persistent-profile'] || values['inspect-controls']))) {
     const result = emptyResult(null, values['include-replies']);
@@ -42,6 +44,7 @@ async function run(signal: AbortSignal): Promise<CollectionResult> {
     maxRecords: budget(values['max-records'], offlineDefaults.maxRecords),
   };
   const control: CollectionRun = {
+    linkedPanel: values['linked-panel'],
     signal, progress: values.progress ? terminalDebugLog : undefined,
     inspectControls: values['inspect-controls'] ? terminalDebugLog : undefined,
   };

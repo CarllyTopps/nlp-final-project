@@ -1,10 +1,12 @@
 import type { PostTarget, Snapshot } from '../contracts.ts';
+import type { createPanelSession } from './panel.ts';
 
 // Browser-side reader. The expected permalink and each comment permalink supply
 // independent post identity evidence. No page globals or private requests are used.
-export function readFacebookThread({ target, includeReplies }: {
+export function readFacebookThread({ target, includeReplies, panel }: {
   target: PostTarget;
   includeReplies: boolean;
+  panel?: ReturnType<typeof createPanelSession>;
 }): Snapshot {
   const snapshot: Snapshot = {
     state: 'unrecognized_layout', records: [], skipped: { top_level: 0, reply: 0 },
@@ -46,6 +48,9 @@ export function readFacebookThread({ target, includeReplies }: {
     return { ...snapshot, state: 'access_denied', accessSignal: loginAction || loginHeading ? 'login_prompt' : 'ambiguous_password_field' };
   }
 
+  const verified = panel?.inspect();
+  if (verified === 'mismatch') return { ...snapshot, state: 'post_mismatch' };
+  if (panel && !verified) return snapshot;
   const container = '[role="article"][aria-label]';
   const isComment = (element: Element) => /^(comment|reply) by\s/i.test(element.getAttribute('aria-label') ?? '');
   const closestComment = (element: Element | null): Element | null => {
@@ -70,7 +75,7 @@ export function readFacebookThread({ target, includeReplies }: {
       if (!visible(anchor) || closestComment(anchor) !== record || !URL.canParse(anchor.href)) continue;
       const url = new URL(anchor.href);
       if (url.protocol !== 'https:' || !['facebook.com', 'www.facebook.com', 'm.facebook.com'].includes(url.hostname)
-          || postIdentity(url) !== target.id) continue;
+          || (verified ? !verified.links.has(anchor) : postIdentity(url) !== target.id)) continue;
       const comment = url.searchParams.get('comment_id');
       const reply = url.searchParams.get('reply_comment_id');
       if (!comment || (reply && reply === comment)) continue;
@@ -79,7 +84,7 @@ export function readFacebookThread({ target, includeReplies }: {
     return links.size === 1 ? links.values().next().value : undefined;
   };
 
-  for (const record of document.querySelectorAll(container)) {
+  for (const record of (verified?.root ?? document).querySelectorAll(container)) {
     if (!visible(record) || !isComment(record)) continue;
     const id = evidence(record);
     if (!id) continue;

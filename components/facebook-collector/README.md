@@ -7,7 +7,7 @@ Owns obtaining comments for a supported post, interpreting source responses, pre
 
 Test extraction and validation with synthetic source responses before any approved live integration. Model-specific text transformations belong to the NLP engine. The official API has been tested on the team-managed Page. Access to other Pages and the production collection method remain open. See [security guidelines](../../docs/security.md).
 
-The standalone collector has an offline fixture mode and an opt-in headed Chromium mode. Offline mode uses two synthetic adapters for regular and photo posts. The live DOM reader has candidate rules for regular, photo, video, and Reel permalinks. These rules have synthetic regression coverage. Compatibility with Facebook is pending an authorized live smoke test. See the [technical specification and reference review](specification.md) and the [acceptance matrix](proof-of-concept-plan.md).
+The standalone collector has offline fixtures and opt-in live modes. The experimental [linked panel mode](#test-share-links-and-group-threads) returned partial results on six approved URLs. See the [live comparison and source review](retrieval-evaluation.md), [technical specification](specification.md) and [acceptance matrix](proof-of-concept-plan.md).
 
 ## Run the offline proof
 
@@ -54,13 +54,26 @@ node src/cli.ts "$post" --live --authorized-post "$post" --persistent-profile --
 
 `--persistent-profile` reopens the dedicated profile. Omitting it starts a fresh session. `--authorized-post` records operator opt-in for the matching permalink. Stop on a login prompt, access check, rate limit, or off-target navigation. If the result is `login_required`, close any collector window, rerun `npm run --silent collect -- --login`, sign in normally, and retry the authorized post. Only one browser instance can use the profile at a time. [Playwright persistent context](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context)
 
-Use a direct post permalink. Facebook `/share/v/…` and `/share/p/…` links fail local validation before browser launch. For a share link, obtain and approve its underlying permalink before running the collector. Supported direct regular-post routes include `permalink.php` and `story.php` with one numeric owner ID and either a numeric or `pfbid` post ID. Group post permalinks are outside the supported URL shapes. Direct photo URLs are canonicalized to the `fbid` parameter. The collector drops context parameters like `set` and `idorvanity`. Check that the resulting permalink identifies the intended comment thread before including such a photo in a live compatibility test.
+The original mode above requires a direct permalink. It rejects group and share links and drops photo context parameters such as `set` and `idorvanity`. It accepts `permalink.php` and `story.php` with one numeric owner ID and a numeric or `pfbid` post ID. Use the mode below for group photos.
 
 The collector tries to open a closed comment panel and load comments using visible English controls scoped to a matching post permalink. It never guesses when opener or load controls are ambiguous. Set `--include-replies` to collect and expand supported replies when they are in scope. Defaults are 15 seconds, five control clicks, and 100 output records. Change them with `--observation-ms`, `--max-actions`, and `--max-records`. Use `--max-actions 0` to inspect content without automatic clicks.
 
 `--progress` writes sanitized collected counts and action names to stderr. To cancel, run `node src/cli.ts` directly as above and press **Ctrl+C** once. The collector stops scheduling actions and writes a `cancelled` result after any in-flight browser operation settles. A verified batch is returned as partial when available. In debug mode, close the inspection window to receive the JSON. Restriction or off-target evidence takes precedence and discards the batch.
 
 The current reader relies on English desktop comment labels, visible same-post comment permalinks, and an identifiable rendered text body. It omits ambiguous or collapsed bodies. Successful observations produce partial results with unknown eligible totals. If the reader cannot identify a thread, including an apparent empty thread, it reports a failure. Keep the JSON local and handle it under the [data handling guidelines](../../docs/security.md).
+
+### Test share links and group threads
+
+Use this experimental mode only when the approved scope covers the URL, its underlying post and automatic comment loading. For a share, this means permission to follow its Facebook-assigned destination. If approval covers only a known permalink, supply that permalink directly. Sign in once as above if needed. From this component directory in PowerShell run
+
+```powershell
+$post = Read-Host 'Paste the approved Facebook URL'
+node src/cli.ts "$post" --live --authorized-post "$post" --persistent-profile --linked-panel --progress --max-actions 5 --max-records 40 --observation-ms 18000
+```
+
+Leave the browser alone. Append `--include-replies` to expand eligible replies. They share the record and action budgets with top-level comments. Progress reports the resolved route type, actions and cumulative counts. Standard output includes actual comment text. Keep it private. Add `--debug` for manual inspection after collection, or remove `--linked-panel` to compare a supported direct permalink with the original mode. Manual control inspection is a separate mode.
+
+Use clean `https://www.facebook.com/share/p/…/` or `/share/v/…/` inputs without tracking parameters. A single credential-free HTTP redirect must lead to a supported Facebook post. `unresolved_share` indicates failed resolution, an unsupported destination or a redirect chain. Group routes accept `/groups/{owner}/permalink/{postId}/` and `/groups/{owner}/posts/{postId}/`. Group photos require both `set=gm.{postId}` and numeric `idorvanity` when supplying that context. See the [evidence and limitations](retrieval-evaluation.md) before relying on a result.
 
 ### Diagnose a live run
 
@@ -85,7 +98,7 @@ The terminal shows preflight, launch, navigation, observation, and termination o
 
 A password form in an explicitly non-modal page banner can appear alongside a visible photo thread. The debug log identifies this signal separately. The reader still requires matching post and comment evidence and stops on confirmed or ambiguous gates. Debug mode uses the same authorization check and collection limits as a regular run.
 
-The automatic opening and incremental loading regression uses local Reel-shaped HTML. It verifies the action path, deduplication, reply scope, cancellation, and access stops. Facebook's live control markup and authenticated session persistence still need authorized validation. Missing or unscoped controls are skipped, and the collector cannot infer complete coverage or an eligible total from a stalled thread.
+The automatic opening and incremental loading regression uses local Reel-shaped HTML. It verifies the action path, deduplication, reply scope, cancellation, and access stops. Missing or unscoped controls are skipped. A stalled thread cannot establish complete coverage or an eligible total. The remaining diagnostic notes describe the original mode.
 
 If progress stays at `actions: 0`, look for `phase: "control_scan"` lines in `--progress` or `--debug` output. `openLabels: 0` means the opener label did not match the current rules. If a label matched, `missingPostScope`, `missingPanelEvidence`, `blockedOrDisabled`, and `ambiguous` show which checks prevented actions. The same scan reports `loadLabels` for the controls inside an open comments panel. Share the `control_scan` lines instead of the final JSON when troubleshooting, since the final JSON can contain comment text and the post reference.
 

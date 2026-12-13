@@ -1,4 +1,5 @@
-import { parseLinkedTarget } from '../../facebook-collector/src/linked-target.ts';
+import { cleanShare, parseLinkedTarget } from '../../facebook-collector/src/linked-target.ts';
+import { resolveShare } from './share.ts';
 import { failure } from '../../facebook-collector/src/result.ts';
 import type { CollectionResult } from '../../facebook-collector/src/contracts.ts';
 import { actionNames, host, type Run, validBatch, validOptions } from './protocol.ts';
@@ -96,16 +97,22 @@ async function inject(run: Run) {
 }
 
 async function start(message: { url: string; authorizedUrl: string; foreground: boolean; automatic: boolean; options: Run['options'] }) {
-  const target = typeof message.url === 'string' && parseLinkedTarget(message.url);
-  if (!target || message.authorizedUrl !== message.url || typeof message.foreground !== 'boolean'
+  if (typeof message.url !== 'string' || message.authorizedUrl !== message.url || typeof message.foreground !== 'boolean'
       || typeof message.automatic !== 'boolean'
       || !validOptions(message.options) || !await allowed()) return false;
   const started = Date.now();
+  const share = cleanShare(message.url);
+  const resolved = share ? await resolveShare(share) : { target: parseLinkedTarget(message.url) };
+  if ('issue' in resolved) return resolved;
+  const target = resolved.target;
+  if (!target || !await allowed()) return false;
+  const resolvedAt = Date.now();
   const tab = await chrome.tabs.create({ url: 'about:blank', active: message.foreground });
   if (tab.id === undefined) return false;
   const run: Run = {
     id: crypto.randomUUID(), target, options: message.options, tabId: tab.id, foreground: message.foreground,
-    automatic: message.automatic, started, deadline: started + 15000, stage: 'opening', collected: 0, actions: 0, firstMs: null,
+    automatic: message.automatic, started, deadline: resolvedAt + 15000, stage: 'opening', collected: 0, actions: 0, firstMs: null,
+    ...(share && { resolutionMs: resolvedAt - started }),
   };
   try {
     await write(run);

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
-import { host, type Run } from '../app/protocol.ts';
+import { host, shareGrant, type Run } from '../app/protocol.ts';
 
 const reel = 'https://www.facebook.com/reel/404';
 const fixture = (name: string) => readFile('../facebook-collector/tests/fixtures/' + name + '.html', 'utf8');
@@ -20,6 +20,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
     const path = join(extension, 'manifest.json');
     const manifest = JSON.parse(await readFile(path, 'utf8'));
     assert.deepEqual(manifest.optional_host_permissions, host.origins);
+    assert.deepEqual(manifest.optional_permissions, shareGrant.permissions);
     assert.deepEqual(manifest.permissions.sort(), ['alarms','declarativeNetRequest','scripting','sidePanel','storage']);
     assert.equal(manifest.host_permissions, undefined);
     for (const file of ['worker.js', 'content.js']) {
@@ -27,6 +28,8 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
     }
     // Grant the intercepted origin to this disposable copy. Real Chrome permission UI is a separate smoke test.
     manifest.host_permissions = manifest.optional_host_permissions;
+    manifest.permissions.push(...manifest.optional_permissions);
+    delete manifest.optional_permissions;
     delete manifest.optional_host_permissions;
     await writeFile(path, JSON.stringify(manifest));
     const context = await chromium.launchPersistentContext(join(temp, 'profile'), {
@@ -90,7 +93,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
         assert.equal(await panel.evaluate(async id => (await chrome.tabs.query({})).some(tab => tab.id === id), run.tabId), false);
         return run.result;
       }
-      await panel.locator('[name=url]').fill('https://www.facebook.com/share/v/Token/');
+      await panel.locator('[name=url]').fill('https://www.facebook.com/share/v/Token/?next=outside');
       await panel.getByRole('button', { name: 'Analyze' }).click();
       await panel.getByRole('alert').waitFor();
       assert.equal(requests.length, 0);

@@ -27,7 +27,32 @@ export function parseLinkedTarget(input: string): PostTarget | null {
   return { ...target, url: target.url + '&set=' + sets[0] + '&idorvanity=' + owners[0] };
 }
 
-type Resolution = { target: PostTarget } | { issue: Issue };
+// Only strip known Copy Link decoration. Never treat the share token as a post ID.
+export function cleanShare(input: string): string | null {
+  const url = facebookUrl(input);
+  if (!url || url.hash || !/^\/share\/[pv]\/[a-zA-Z0-9]+\/?$/.test(url.pathname)
+      || [...url.searchParams.keys()].some(key => key !== 'mibextid')
+      || url.searchParams.getAll('mibextid').length > 1
+      || (url.search && !/^[a-zA-Z0-9_-]+$/.test(url.searchParams.get('mibextid') ?? ''))) return null;
+  return origin + url.pathname;
+}
+
+export type Resolution = { target: PostTarget } | { issue: Issue };
+
+export function shareDestination(status: number, next?: string | null): Resolution {
+  const access = statusAccessSignal(status);
+  if (access) return { issue: accessIssue(access) };
+  if ([301, 302, 303, 307, 308].includes(status) && next && URL.canParse(next, origin)) {
+    const dest = new URL(next, origin);
+    if (dest.origin === origin && !dest.username && !dest.password) {
+      const gate = routeAccessSignal(dest.href);
+      if (gate) return { issue: accessIssue(gate) };
+      const target = parseLinkedTarget(dest.href);
+      if (target) return { target };
+    }
+  }
+  return { issue: { code: 'unresolved_share', message: 'Could not verify a single Facebook post destination. Use its direct permalink.' } };
+}
 
 export async function resolveLinkedTarget(input: string, approved: string, signal?: AbortSignal,
   request: typeof fetch = fetch): Promise<Resolution> {
@@ -47,17 +72,5 @@ export async function resolveLinkedTarget(input: string, approved: string, signa
     redirect: 'manual', credentials: 'omit', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   }).catch(() => null);
   await response?.body?.cancel().catch(() => undefined);
-  const access = response && statusAccessSignal(response.status);
-  if (access) return { issue: accessIssue(access) };
-  const next = response?.headers.get('location');
-  if (response && [301, 302, 303, 307, 308].includes(response.status) && next && URL.canParse(next, origin)) {
-    const dest = new URL(next, origin);
-    if (dest.origin === origin) {
-      const gate = routeAccessSignal(dest.href);
-      if (gate) return { issue: accessIssue(gate) };
-      const target = parseLinkedTarget(dest.href);
-      if (target) return { target };
-    }
-  }
-  return { issue: { code: 'unresolved_share', message: 'No single supported Facebook post redirect was verified.' } };
+  return shareDestination(response?.status ?? 0, response?.headers.get('location'));
 }

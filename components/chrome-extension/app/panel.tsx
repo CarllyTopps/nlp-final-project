@@ -2,8 +2,8 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ScanText, ChevronDown, ShieldCheck, ArrowRight } from 'lucide-react';
-import { parseLinkedTarget } from '../../facebook-collector/src/linked-target.ts';
-import { host, limits, type Run } from './protocol.ts';
+import { cleanShare, parseLinkedTarget } from '../../facebook-collector/src/linked-target.ts';
+import { host, limits, shareGrant, type Run } from './protocol.ts';
 import styles from './panel.module.css';
 
 function useRun() {
@@ -54,6 +54,7 @@ function Progress({ run }: { run: Run }) {
       </>}
       <details>
         <summary>Collection details <ChevronDown size={16}/></summary>
+        {run.resolutionMs !== undefined && <p>Share resolved · {seconds(run.resolutionMs)}</p>}
         <p>First observation · {run.firstMs === null ? 'None' : seconds(run.firstMs)}</p>
         <p>Skipped · {result.coverage.skippedCandidates} · Duplicates · {result.coverage.duplicatesSuppressed}</p>
         <p>Top-level · {result.coverage.topLevel.state} · Replies · {result.coverage.replies.state}</p>
@@ -79,15 +80,16 @@ function App() {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const url = String(data.get('url')).trim();
-    if (!parseLinkedTarget(url)) {
-      setError('Use a direct Facebook post permalink. Share links are pending destination verification.');
+    const share = cleanShare(url);
+    if (!share && !parseLinkedTarget(url)) {
+      setError('Use a direct Facebook post link or a /share/p/ or /share/v/ link.');
       return;
     }
     setBusy(true);
     setError('');
     try {
-      if (!await chrome.permissions.request(host)) {
-        setError('Allow Facebook site access to start collection.');
+      if (!await chrome.permissions.request(share ? shareGrant : host)) {
+        setError(share ? 'Allow share destination verification or use a direct permalink.' : 'Allow Facebook site access to start collection.');
         return;
       }
       const options = manual ? {
@@ -98,7 +100,8 @@ function App() {
         type: 'start', authorizedUrl: url, foreground: data.has('foreground'), automatic: !manual, url, options,
       });
       if (started === true) setManual(false);
-      if (!started) setError('Could not start. Check site access, limits and any existing run.');
+      if (started?.issue) setError(started.issue.message);
+      else if (!started) setError('Could not start. Check site access, limits and any existing run.');
     } catch {
       setError('Chrome could not open the collection tab. Check extension permissions.');
     } finally { setBusy(false); }

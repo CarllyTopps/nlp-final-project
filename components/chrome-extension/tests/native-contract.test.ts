@@ -3,8 +3,26 @@ import { test } from 'node:test';
 import { offlineDefaults, parsePostUrl } from '../../facebook-collector/src/contracts.ts';
 import { CommentBatch, failure } from '../../facebook-collector/src/result.ts';
 import { validBatch, validOptions, type Run } from '../app/protocol.ts';
+import { cleanShare, shareDestination } from '../../facebook-collector/src/linked-target.ts';
 
 const target = parsePostUrl('https://www.facebook.com/reel/404')!;
+
+test('share verification strips only recognized decoration and accepts one scoped destination', () => {
+  const origin = 'https://www.facebook.com';
+  const share = origin + '/share/v/Example42/';
+  assert.equal(cleanShare(share + '?mibextid=ABC_123'), share);
+  assert.equal(cleanShare('https://facebook.com/share/p/Example42/'), origin + '/share/p/Example42/');
+  for (const input of [share + '#next', share + '?next=/posts/1', share + '?mibextid=x&mibextid=y',
+    share.replace('www.', 'evil.'), share.replace('www.', 'admin@www.'), share + 'more']) {
+    assert.equal(cleanShare(input), null);
+  }
+  assert.deepEqual(shareDestination(302, target.url + '?rdid=sample'), { target });
+  for (const next of [share, origin + '/login/', origin + '/checkpoint/', 'https://other.invalid/reel/404',
+    target.url + '?comment_id=10', target.url + '?next=other', 'https://admin@www.facebook.com/reel/404']) {
+    assert.ok('issue' in shareDestination(302, next));
+  }
+  for (const status of [200, 401, 403, 429, 500]) assert.ok('issue' in shareDestination(status, target.url));
+});
 const run: Run = {
   target, options: { ...offlineDefaults, includeReplies: true }, foreground: true, id: 'fixture',
   tabId: 5, stage: 'collecting', started: 0, deadline: 15000, actions: 0, collected: 0, firstMs: null,

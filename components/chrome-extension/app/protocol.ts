@@ -1,6 +1,7 @@
 import type { CollectionOptions, CollectionResult, PostTarget } from '../../facebook-collector/src/contracts.ts';
 
 export const host = { origins: ['https://www.facebook.com/*'] };
+export const shareGrant = { ...host, permissions: ['webRequest' as const] };
 export const actionNames = ['open_comments', 'load_comments', 'load_replies', 'show_original', 'expand_text', 'scroll_comments'];
 export const limits = { observationMs: 300_000, maxRecords: 2000, maxActions: 500 };
 
@@ -17,6 +18,7 @@ export interface Run {
   started: number;
   deadline: number;
   firstMs: number | null;
+  resolutionMs?: number;
   elapsedMs?: number;
   collected: number;
   actions: number;

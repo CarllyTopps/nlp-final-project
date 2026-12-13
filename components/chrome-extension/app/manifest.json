@@ -2,10 +2,11 @@
   "manifest_version": 3,
   "name": "CivicLens — Native Collector",
   "description": "Collect eligible comments from an authorized Facebook post in this Chrome profile.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minimum_chrome_version": "120",
   "permissions": ["sidePanel", "scripting", "storage", "declarativeNetRequest", "alarms"],
   "optional_host_permissions": ["https://www.facebook.com/*"],
+  "optional_permissions": ["webRequest"],
   "action": { "default_title": "Open CivicLens" },
   "side_panel": { "default_path": "index.html" },
   "background": { "service_worker": "worker.js" }

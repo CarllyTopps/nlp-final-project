@@ -12,6 +12,7 @@ test('share verification strips only recognized decoration and accepts one scope
   const share = origin + '/share/v/Example42/';
   assert.equal(cleanShare(share + '?mibextid=ABC_123'), share);
   assert.equal(cleanShare('https://facebook.com/share/p/Example42/'), origin + '/share/p/Example42/');
+  assert.equal(cleanShare('https://www.facebook.com/share/r/ReelShare9/'), origin + '/share/r/ReelShare9/');
   for (const input of [share + '#next', share + '?next=/posts/1', share + '?mibextid=x&mibextid=y',
     share.replace('www.', 'evil.'), share.replace('www.', 'admin@www.'), share + 'more']) {
     assert.equal(cleanShare(input), null);

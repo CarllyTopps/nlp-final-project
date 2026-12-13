@@ -7,6 +7,24 @@ import { chromium } from 'playwright';
 import { host, shareGrant, type Run } from '../app/protocol.ts';
 
 const reel = 'https://www.facebook.com/reel/404';
+const photo = 'https://www.facebook.com/photo/?fbid=202&set=a.882';
+const album = (post: string, owner = 'page', after = '') => `
+  <main><img width="220" height="190" alt="Test image"></main>
+  <aside role="complementary">
+    <h2><a href="/${owner}">Page</a></h2>
+    <a id="stamp" href="/photo/?preview=1#time">1d</a>
+    <article role="article" aria-label="Comment by Synthetic">
+      <div dir="auto">Ayusin po.</div>
+      <a href="/page/posts/pfbidOne?comment_id=10">1h</a>
+    </article>
+    <button>View 1 more comment</button>
+  </aside>
+  <script>
+    const stamp = document.getElementById('stamp');
+    stamp.onclick = () => location.replace('/wrong');
+    stamp.onfocus = () => stamp.href = '/page/posts/${post}';
+    document.querySelector('button').onclick = function () { this.remove(); ${after} };
+  </script>`;
 const fixture = (name: string) => readFile('../facebook-collector/tests/fixtures/' + name + '.html', 'utf8');
 const article = (reply = false) => '<article role="article" aria-label="' + (reply ? 'Reply' : 'Comment') +
   ' by Synthetic"><div dir="auto">Buses po</div><a href="/reel/404?comment_id=1' +
@@ -41,8 +59,12 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
       let status = 200;
       const requests: string[] = [];
       await context.route(/^https?:/, route => {
-        requests.push(route.request().url());
-        return route.request().url() === reel
+        const url = route.request().url();
+        if (url === 'https://example.invalid/work') {
+          return route.fulfill({ contentType: 'text/html', body: '<p>User work</p>' });
+        }
+        requests.push(url);
+        return [reel, photo].includes(url)
           ? route.fulfill({ contentType: 'text/html', body: html, status,
               headers: status === 302 ? { location: 'https://www.facebook.com/reel/999' } : {} })
           : route.abort();
@@ -64,8 +86,8 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
         assert.fail('The panel did not receive any records.');
       }
       t.diagnostic('Chromium ' + context.browser()?.version());
-      async function start(background = false, replies = false, maxActions = 2) {
-        await panel.locator('[name=url]').fill(reel);
+      async function start(background = false, replies = false, maxActions = 2, url = reel) {
+        await panel.locator('[name=url]').fill(url);
         if (replies) await panel.locator('[name=replies]').check();
         await panel.locator('summary').click();
         if (!background) await panel.locator('[name=foreground]').check();
@@ -172,6 +194,108 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
       assert.equal(redirect.status, 'failed');
       assert.equal(redirect.comments.length, 0);
       assert.ok(requests.every(url => url === reel));
+
+      status = 200;
+      html = album('pfbidOne');
+      await start(true, false, 1, photo);
+      const verified = await finish();
+      assert.equal(verified.postRef, photo);
+      assert.equal(verified.comments[0]?.text, 'Ayusin po.');
+      for (html of [
+        album('pfbidWrong'),
+        album('pfbidOne', 'different'),
+        album('pfbidOne', 'page', "stamp.href = '/page/posts/pfbidTwo'"),
+        album('pfbidOne', 'page', "document.querySelector('aside').outerHTML = document.querySelector('aside').outerHTML"),
+      ]) {
+        await start(true, false, 2, photo);
+        const rejected = await finish();
+        assert.equal(rejected.issues[0]?.code, 'post_mismatch');
+        assert.equal(rejected.comments.length, 0);
+      }
+
+      // Delayed album hydration (>3s before sidebar comments appear) still verifies cleanly.
+      html = `<main><img width="220" height="190" alt="Test image"></main><script>
+        setTimeout(() => {
+          document.body.insertAdjacentHTML('beforeend', ${JSON.stringify(`
+            <aside role="complementary">
+              <h2><a href="/page">Page</a></h2>
+              <a id="stamp" href="/photo/?preview=1#time">1d</a>
+              <article role="article" aria-label="Comment by Synthetic">
+                <div dir="auto">Delayed album comment.</div>
+                <a href="/page/posts/pfbidOne?comment_id=11">1h</a>
+              </article>
+            </aside>`)});
+          const stamp = document.getElementById('stamp');
+          stamp.addEventListener('focusin', () => stamp.href = '/page/posts/pfbidOne');
+        }, 3100);
+      </script>`;
+      await start(true, false, 1, photo);
+      const delayed = await finish();
+      assert.equal(delayed.postRef, photo);
+      assert.equal(delayed.comments[0]?.text, 'Delayed album comment.');
+
+      // Background collection never switches away from a separate active browsing tab.
+      html = '<main>' + article() + '</main>';
+      const workTab = await context.newPage();
+      await workTab.goto('https://example.invalid/work');
+      const workTabId = await panel.evaluate(async () =>
+        (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id);
+      assert.ok(workTabId !== undefined);
+      await panel.bringToFront();
+      await start(true, false, 0, reel);
+      await workTab.bringToFront();
+      const bgRun = await firstObservation();
+      const activeId = await panel.evaluate(async () =>
+        (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id);
+      assert.equal(activeId, workTabId);
+      assert.equal(bgRun.foreground, false);
+      await panel.bringToFront();
+      await panel.getByRole('button', { name: 'Cancel collection' }).click();
+      assert.equal((await finish()).issues[0]?.code, 'cancelled');
+      await workTab.close();
+
+      // Closing the owned tab mid-run terminates cleanly and clears DNR rules.
+      html = '<main>' + article() + '</main>';
+      await start(true, false, 0, reel);
+      const closingRun = await firstObservation();
+      await panel.evaluate(id => chrome.tabs.remove(id), closingRun.tabId);
+      const closedResult = await finish();
+      assert.equal(closedResult.status, 'failed');
+      assert.equal(closedResult.comments.length, 0);
+      assert.match(closedResult.issues[0]?.code ?? '', /^(?:tab_closed|document_changed)$/);
+
+      // Reconcile recovers if the worker missed a deadline while suspended.
+      html = '<main>' + article() + '</main>';
+      await start(true, false, 0, reel);
+      const expired = await firstObservation();
+      await panel.evaluate(async () => {
+        const { run } = await chrome.storage.session.get('run') as { run: Run };
+        await chrome.storage.session.set({ run: { ...run, deadline: Date.now() - 1000 } });
+      });
+      await panel.reload();
+      const recovered = await finish();
+      assert.equal(recovered.issues[0]?.code, 'host_timeout');
+      assert.equal(recovered.comments.length, 0);
+      assert.ok(expired.tabId >= 0);
+
+      // A foreground/user-activated tab navigated elsewhere is preserved rather than closed.
+      html = '<main>' + article() + '</main>';
+      await start(true, false, 0, reel);
+      const taken = await firstObservation();
+      await panel.evaluate(async id => {
+        await chrome.tabs.update(id, { active: true });
+        await chrome.tabs.update(id, { url: 'https://example.invalid/work' });
+      }, taken.tabId);
+      await panel.bringToFront();
+      await panel.getByRole('button', { name: 'Clear results' }).waitFor();
+      const takenState = await state();
+      assert.equal(takenState.result?.status, 'failed');
+      assert.equal(takenState.result?.comments.length, 0);
+      assert.equal(await panel.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).length), 0);
+      assert.equal(await panel.evaluate(async id => (await chrome.tabs.query({})).some(tab => tab.id === id), taken.tabId), true);
+      await panel.evaluate(id => chrome.tabs.remove(id), taken.tabId);
+      await panel.getByRole('button', { name: 'Clear results' }).click();
+      await panel.locator('[name=url]').waitFor();
     } finally { await context.close(); }
   } finally { await rm(temp, { recursive: true, force: true }); }
 });

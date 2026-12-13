@@ -37,7 +37,8 @@ async function cleanup(run: Run) {
   const tab = await chrome.tabs.get(run.tabId).catch(() => undefined);
   // Never close a tab that the user has taken elsewhere.
   const untouched = !run.foreground && !run.activated && !tab?.active;
-  if (tab && (untouched || (tab.pendingUrl ?? tab.url) === run.target.url)) {
+  const currentUrl = tab?.pendingUrl ?? tab?.url;
+  if (tab && (untouched || currentUrl === run.target.url || currentUrl === 'about:blank')) {
     await chrome.tabs.remove(run.tabId).catch(() => {});
   }
   await dnr.updateSessionRules({ removeRuleIds: ruleIds });
@@ -67,13 +68,29 @@ const stop = (run: Run, code: string, message: string) => finish(run, failed(run
 
 async function verify(run: Run) {
   const tab = await chrome.tabs.get(run.tabId).catch(() => undefined);
-  if (!tab || tab.discarded) await stop(run, 'tab_interrupted', 'The collection tab closed or was discarded.');
-  else if (!await allowed()) await stop(run, 'permission_lost', 'Facebook site access was revoked.');
-  else if (Date.now() >= run.deadline) await stop(run, 'host_timeout', 'The collection tab missed its deadline.');
+  if (!tab || tab.discarded) await stop(run, 'tab_interrupted', 'The background collection tab was closed or discarded before finishing.');
+  else if (!await allowed()) await stop(run, 'permission_lost', 'Facebook site access was revoked during collection.');
+  else if (Date.now() >= run.deadline) await stop(run, run.stage === 'cancelling' ? 'cancelled' : 'host_timeout',
+    run.stage === 'cancelling' ? 'Collection was cancelled before the background tab returned a batch.'
+      : 'Collection timed out while waiting on the background tab. Try again or use foreground troubleshooting.');
   else if (tab.url !== run.target.url || (tab.pendingUrl && tab.pendingUrl !== run.target.url)) {
-    await stop(run, 'post_mismatch', 'Chrome left the approved post or blocked its navigation.');
+    await stop(run, 'post_mismatch', 'Chrome left the approved post or blocked an off-target navigation. No comments were retained.');
   } else return true;
   return false;
+}
+
+async function reconcile(run: Run) {
+  if (run.stage === 'opening') {
+    const tab = await chrome.tabs.get(run.tabId).catch(() => undefined);
+    if (!tab || tab.discarded) await stop(run, 'tab_interrupted', 'The background collection tab was closed or discarded before finishing.');
+    else if (!await allowed()) await stop(run, 'permission_lost', 'Facebook site access was revoked during collection.');
+    else if (Date.now() >= run.deadline) await stop(run, 'host_timeout', 'The collection tab did not finish loading in time.');
+    return;
+  }
+  if (!await verify(run) || !run.documentId) return;
+  const same = await chrome.tabs.sendMessage(run.tabId, { type: 'verify', id: run.id, url: run.target.url },
+    { documentId: run.documentId }).catch(() => false);
+  if (!same) await stop(run, 'document_changed', 'The original post document is no longer available.');
 }
 
 async function inject(run: Run) {
@@ -147,6 +164,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       if (!run || run.id !== message.id) return false;
       if (message.type === 'clear' && run.stage === 'finished') await chrome.storage.session.remove('run');
       else if (message.type === 'cancel' && running(run)) await cancel(run);
+      else if (message.type === 'reconcile' && running(run)) await reconcile(run);
       else return false;
       return true;
     }
@@ -215,7 +233,14 @@ chrome.tabs.onRemoved.addListener(id => void enqueue(async () => {
 chrome.alarms.onAlarm.addListener(event => {
   if (event.name === alarm) void enqueue(async () => {
     const run = await read();
-    if (running(run) && Date.now() >= run.deadline) await stop(run, 'host_timeout', 'The collection tab missed its deadline.');
+    if (!running(run)) return;
+    if (Date.now() >= run.deadline) {
+      await stop(run, run.stage === 'cancelling' ? 'cancelled' : 'host_timeout',
+        run.stage === 'cancelling' ? 'Collection was cancelled before the background tab returned a batch.'
+          : 'Collection timed out while waiting on the background tab. Try again or use foreground troubleshooting.');
+    } else {
+      await chrome.alarms.create(alarm, { when: run.deadline });
+    }
   });
 });
 chrome.permissions.onRemoved.addListener(() => void enqueue(async () => {

@@ -18,7 +18,11 @@ function useRun() {
     }
     chrome.storage.session.onChanged.addListener(update);
     void chrome.storage.session.get('run').then(data => {
-      if (!changed) setRun(data.run as Run | undefined);
+      const current = data.run as Run | undefined;
+      if (!changed) setRun(current);
+      if (current && current.stage !== 'finished') {
+        void chrome.runtime.sendMessage({ type: 'reconcile', id: current.id }).catch(() => {});
+      }
     });
     return () => chrome.storage.session.onChanged.removeListener(update);
   }, []);
@@ -26,6 +30,15 @@ function useRun() {
 }
 
 const seconds = (ms: number) => (ms / 1000).toFixed(2) + ' s';
+const actionLabels: Record<string, string> = {
+  verify_photo: 'Verifying photo post identity',
+  open_comments: 'Opening comment section',
+  load_comments: 'Loading more comments',
+  load_replies: 'Loading comment replies',
+  show_original: 'Switching translated text to original',
+  expand_text: 'Expanding truncated comment text',
+  scroll_comments: 'Scrolling comment panel',
+};
 function Progress({ run }: { run: Run }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -44,7 +57,7 @@ function Progress({ run }: { run: Run }) {
       <div><strong>{run.actions} / {run.options.maxActions}</strong>Actions</div>
       <div><strong>{seconds(run.elapsedMs ?? Math.max(0, now - run.started))}</strong>Elapsed</div>
     </div>
-    {!result && <p>{run.action?.replaceAll('_', ' ') ?? 'Checking access and thread identity'}</p>}
+    {!result && <p>{(run.action && actionLabels[run.action]) ?? run.action?.replaceAll('_', ' ') ?? 'Checking access and thread identity'}</p>}
     {result && <>
       {result.issues.map(issue => <p key={issue.code} className={styles.notice}>{issue.message}</p>)}
       {result.status !== 'failed' && <>
@@ -82,7 +95,7 @@ function App() {
     const url = String(data.get('url')).trim();
     const share = cleanShare(url);
     if (!share && !parseLinkedTarget(url)) {
-      setError('Use a direct Facebook post link or a /share/p/ or /share/v/ link.');
+      setError('Use a direct Facebook post permalink or a /share/p/, /share/r/, or /share/v/ link.');
       return;
     }
     setBusy(true);

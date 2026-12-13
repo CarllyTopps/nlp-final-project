@@ -30,7 +30,7 @@ export function parseLinkedTarget(input: string): PostTarget | null {
 // Only strip known Copy Link decoration. Never treat the share token as a post ID.
 export function cleanShare(input: string): string | null {
   const url = facebookUrl(input);
-  if (!url || url.hash || !/^\/share\/[pv]\/[a-zA-Z0-9]+\/?$/.test(url.pathname)
+  if (!url || url.hash || !/^\/share\/[prv]\/[a-zA-Z0-9]+\/?$/.test(url.pathname)
       || [...url.searchParams.keys()].some(key => key !== 'mibextid')
       || url.searchParams.getAll('mibextid').length > 1
       || (url.search && !/^[a-zA-Z0-9_-]+$/.test(url.searchParams.get('mibextid') ?? ''))) return null;
@@ -62,7 +62,7 @@ export async function resolveLinkedTarget(input: string, approved: string, signa
   }
   const direct = parseLinkedTarget(input);
   if (direct) return { target: direct };
-  if (url.origin !== origin || !/^\/share\/[pv]\/[a-zA-Z0-9]+\/?$/.test(url.pathname) || url.search || url.hash) {
+  if (url.origin !== origin || !/^\/share\/[prv]\/[a-zA-Z0-9]+\/?$/.test(url.pathname) || url.search || url.hash) {
     return { issue: { code: 'invalid_target', message: 'Use a supported permalink or clean Facebook share URL.' } };
   }
 

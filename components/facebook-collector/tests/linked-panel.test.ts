@@ -39,6 +39,10 @@ test('share resolution requires exact opt-in and accepts one same-origin documen
   }
   assert.deepEqual(await resolveLinkedTarget(share, share, undefined, redirect(group + '?rdid=dummy')),
     { target: { id: '901', url: group, surface: 'regular' } });
+  const reelShare = origin + '/share/r/Reel123/';
+  assert.deepEqual(await resolveLinkedTarget(reelShare, reelShare, undefined, async () =>
+    new Response(null, { status: 302, headers: { location: reel } })),
+    { target: { id: '404', url: reel, surface: 'reel' } });
   const limited = await resolveLinkedTarget(share, share, undefined, redirect(group, 429));
   assert.ok('issue' in limited && limited.issue.code === 'rate_limited');
   const unauthorized = await collectLive(share, group, {}, undefined, false, { linkedPanel: true });

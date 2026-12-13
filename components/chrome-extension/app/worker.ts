@@ -12,6 +12,7 @@ const write = (run: Run) => chrome.storage.session.set({ run });
 const running = (run?: Run): run is Run => !!run && run.stage !== 'finished';
 const allowed = () => chrome.permissions.contains(host);
 const panelUrl = chrome.runtime.getURL('index.html');
+const isPanelPage = (url?: string) => url === panelUrl || url === panelUrl + '?view=full';
 void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 
 // Serialize transitions (including cancellation and tab events), never the collection loop.
@@ -159,10 +160,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || !message?.type) return;
   void enqueue(async () => {
     const run = await read();
-    if (sender.url === panelUrl) {
+    if (isPanelPage(sender.url)) {
       if (message.type === 'start' && !run) return start(message);
       if (!run || run.id !== message.id) return false;
-      if (message.type === 'clear' && run.stage === 'finished') await chrome.storage.session.remove('run');
+      if (message.type === 'clear' && run.stage === 'finished') await chrome.storage.session.remove(['run', 'handoff']);
       else if (message.type === 'cancel' && running(run)) await cancel(run);
       else if (message.type === 'reconcile' && running(run)) await reconcile(run);
       else return false;
@@ -247,5 +248,5 @@ chrome.permissions.onRemoved.addListener(() => void enqueue(async () => {
   if (await allowed()) return;
   const run = await read();
   if (running(run)) await stop(run, 'permission_lost', 'Facebook site access was revoked.');
-  else await chrome.storage.session.remove('run');
+  else await chrome.storage.session.remove(['run', 'handoff']);
 }));

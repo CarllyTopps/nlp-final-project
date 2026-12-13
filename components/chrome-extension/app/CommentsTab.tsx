@@ -129,6 +129,7 @@ export function CommentsTab({
   highlightedRef,
   pendingJumpRef,
   scrollRootRef,
+  isFullView,
   onQueryChange,
   onKindChange,
   onLabelFilterChange,
@@ -153,6 +154,7 @@ export function CommentsTab({
   highlightedRef: string | null;
   pendingJumpRef: string | null;
   scrollRootRef: React.RefObject<HTMLDivElement | null>;
+  isFullView: boolean;
   onQueryChange: (next: string) => void;
   onKindChange: (next: KindFilter) => void;
   onLabelFilterChange: (next: LabelFilter) => void;
@@ -235,8 +237,11 @@ export function CommentsTab({
   }
 
   return (
-    <section className={styles.commentsShell} aria-label="Comment explorer">
-      <div className={styles.controlsBlock}>
+    <section
+      className={isFullView ? styles.commentsWide : styles.commentsShell}
+      aria-label="Comment explorer"
+    >
+      <div className={isFullView ? styles.controlsRail : styles.controlsBlock}>
         <label className={styles.searchWrap}>
           <span className={styles.srOnly}>Search comments</span>
           <Search size={15} className={styles.searchIcon} aria-hidden="true" />

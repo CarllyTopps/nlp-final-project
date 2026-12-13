@@ -10,7 +10,7 @@ import {
   type AnalysisResult,
 } from './analysis-contract.ts';
 import { createMockAnalysisProvider } from './mock-analysis.ts';
-import type { Run } from './protocol.ts';
+import type { Run, ViewHandoff } from './protocol.ts';
 import { getSyntheticFixture } from './synthetic-fixtures.ts';
 import { CHUNK_SIZE, CommentsTab } from './CommentsTab.tsx';
 import { OverviewTab } from './OverviewTab.tsx';
@@ -20,6 +20,7 @@ import {
   DemoBanner,
   FailedView,
   RunningView,
+  SessionUnavailableView,
   SourceBar,
 } from './RunStates.tsx';
 import { TopicsTab } from './TopicsTab.tsx';
@@ -40,28 +41,32 @@ const TABS: readonly { id: ExplorerTab; label: string }[] = [
 ];
 
 const mockProvider = createMockAnalysisProvider(260);
+const isFullView = new URLSearchParams(location.search).get('view') === 'full';
 
 function useRun() {
   const [run, setRun] = useState<Run>();
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     let changed = false;
     function update(changes: Record<string, chrome.storage.StorageChange>) {
       if ('run' in changes) {
         changed = true;
         setRun(changes.run.newValue as Run | undefined);
+        setLoaded(true);
       }
     }
     chrome.storage.session.onChanged.addListener(update);
     void chrome.storage.session.get('run').then(data => {
       const current = data.run as Run | undefined;
       if (!changed) setRun(current);
+      setLoaded(true);
       if (current && current.stage !== 'finished') {
         void chrome.runtime.sendMessage({ type: 'reconcile', id: current.id }).catch(() => {});
       }
     });
     return () => chrome.storage.session.onChanged.removeListener(update);
   }, []);
-  return run;
+  return { run, loaded };
 }
 
 interface DemoSession {
@@ -74,9 +79,14 @@ interface DemoSession {
 }
 
 function App() {
-  const liveRun = useRun();
+  const { run: liveRun, loaded: sessionLoaded } = useRun();
   const [demo, setDemo] = useState<DemoSession | null>(null);
   const demoAbortRef = useRef<AbortController | null>(null);
+
+  // For full-page tabs: pin the opened run ID so clearing or replacing never silently swaps posts.
+  const [pinnedRunId, setPinnedRunId] = useState<string | null>(null);
+  const [handoffLoaded, setHandoffLoaded] = useState(!isFullView);
+  const preserveInitialFilters = useRef(false);
 
   const [error, setError] = useState('');
   const [tab, setTab] = useState<ExplorerTab>('overview');
@@ -99,48 +109,6 @@ function App() {
     topics: 0,
   });
   const skipNextScrollRestore = useRef(false);
-
-  // Live session takes precedence over synthetic demo if a live run starts.
-  useEffect(() => {
-    if (liveRun && demo) {
-      demoAbortRef.current?.abort();
-      setDemo(null);
-    }
-  }, [liveRun, demo]);
-
-  const activeRun = liveRun ?? demo?.run;
-  const isDemo = !liveRun && demo !== null;
-  const activeRunId = activeRun?.id;
-
-  // Reset explorer state only when the active run changes or clears.
-  useEffect(() => {
-    setTab('overview');
-    setQuery('');
-    setKind('all');
-    setLabelFilter('all');
-    setTopicFilterId(null);
-    setFocusedTopicId(null);
-    setExpandedRefs(new Set());
-    setVisibleCount(CHUNK_SIZE);
-    setHighlightedRef(null);
-    setPendingJumpRef(null);
-    scrollPositions.current = { overview: 0, comments: 0, topics: 0 };
-  }, [activeRunId]);
-
-  // Reset chunk window when active filter criteria change (not on tab switches).
-  useEffect(() => {
-    setVisibleCount(CHUNK_SIZE);
-  }, [query, kind, labelFilter, topicFilterId]);
-
-  // Restore saved scroll position after the target tab renders its preserved DOM height.
-  useLayoutEffect(() => {
-    if (!scrollAreaRef.current) return;
-    if (skipNextScrollRestore.current) {
-      skipNextScrollRestore.current = false;
-      return;
-    }
-    scrollAreaRef.current.scrollTop = scrollPositions.current[tab] ?? 0;
-  }, [tab]);
 
   const runSyntheticAnalysis = useCallback(
     (fixtureId: string, includeRepliesInAnalysis: boolean) => {
@@ -194,9 +162,93 @@ function App() {
     [],
   );
 
+  // Hydrate optional full-page tab from chrome.storage.session without recollecting.
+  useEffect(() => {
+    if (!isFullView) return;
+    let active = true;
+    void chrome.storage.session.get(['run', 'handoff']).then(data => {
+      if (!active) return;
+      const handoff = data.handoff as ViewHandoff | undefined;
+      const storedRun = data.run as Run | undefined;
+      if (handoff) {
+        preserveInitialFilters.current = true;
+        setTab(handoff.tab);
+        setKind(handoff.kind);
+        setLabelFilter(handoff.labelFilter);
+        setTopicFilterId(handoff.topicFilterId);
+        setFocusedTopicId(handoff.focusedTopicId);
+        setQuery(handoff.query);
+        if (handoff.isDemo && handoff.demoFixtureId) {
+          setPinnedRunId(handoff.runId);
+          runSyntheticAnalysis(handoff.demoFixtureId, Boolean(handoff.demoIncludeReplies));
+        } else {
+          setPinnedRunId(handoff.runId);
+        }
+      } else if (storedRun) {
+        setPinnedRunId(storedRun.id);
+      }
+      setHandoffLoaded(true);
+    });
+    return () => { active = false; };
+  }, [runSyntheticAnalysis]);
+
+  // Live session takes precedence over synthetic demo in the side panel if a live run starts.
+  useEffect(() => {
+    if (!isFullView && liveRun && demo) {
+      demoAbortRef.current?.abort();
+      setDemo(null);
+    }
+  }, [liveRun, demo]);
+
+  const isDemo = demo !== null && (isFullView || !liveRun);
+  const fullViewSessionStale = isFullView
+    && handoffLoaded
+    && sessionLoaded
+    && !isDemo
+    && pinnedRunId !== null
+    && (!liveRun || liveRun.id !== pinnedRunId);
+
+  const activeRun = fullViewSessionStale ? undefined : (isDemo ? demo?.run : liveRun);
+  const activeRunId = activeRun?.id;
+
+  // Reset explorer state only when the active run changes (preserving carried-over full-view handoff).
+  useEffect(() => {
+    if (preserveInitialFilters.current && activeRunId) {
+      preserveInitialFilters.current = false;
+      return;
+    }
+    setTab('overview');
+    setQuery('');
+    setKind('all');
+    setLabelFilter('all');
+    setTopicFilterId(null);
+    setFocusedTopicId(null);
+    setExpandedRefs(new Set());
+    setVisibleCount(CHUNK_SIZE);
+    setHighlightedRef(null);
+    setPendingJumpRef(null);
+    scrollPositions.current = { overview: 0, comments: 0, topics: 0 };
+  }, [activeRunId]);
+
+  // Reset chunk window when active filter criteria change (not on tab switches).
+  useEffect(() => {
+    setVisibleCount(CHUNK_SIZE);
+  }, [query, kind, labelFilter, topicFilterId]);
+
+  // Restore saved scroll position after the target tab renders its preserved DOM height.
+  useLayoutEffect(() => {
+    if (!scrollAreaRef.current) return;
+    if (skipNextScrollRestore.current) {
+      skipNextScrollRestore.current = false;
+      return;
+    }
+    scrollAreaRef.current.scrollTop = scrollPositions.current[tab] ?? 0;
+  }, [tab]);
+
   const exitDemo = useCallback(() => {
     demoAbortRef.current?.abort();
     setDemo(null);
+    setPinnedRunId(null);
     setError('');
   }, []);
 
@@ -237,6 +289,25 @@ function App() {
     if (skipRestore) skipNextScrollRestore.current = true;
     setTab(next);
   }, [tab]);
+
+  const openFullView = useCallback(async () => {
+    if (!activeRun) return;
+    const handoff: ViewHandoff = {
+      runId: activeRun.id,
+      tab,
+      kind,
+      labelFilter,
+      topicFilterId,
+      focusedTopicId,
+      query,
+      isDemo,
+      ...(isDemo && demo
+        ? { demoFixtureId: demo.fixtureId, demoIncludeReplies: demo.includeRepliesInAnalysis }
+        : {}),
+    };
+    await chrome.storage.session.set({ handoff });
+    await chrome.tabs.create({ url: chrome.runtime.getURL('index.html?view=full') });
+  }, [activeRun, tab, kind, labelFilter, topicFilterId, focusedTopicId, query, isDemo, demo]);
 
   const handleToggleExpand = useCallback((ref: string) => {
     setExpandedRefs(prev => {
@@ -286,6 +357,7 @@ function App() {
   async function command(type: 'cancel' | 'clear') {
     setError('');
     const ok = await chrome.runtime.sendMessage({ type, id: liveRun?.id }).catch(() => false);
+    if (ok && type === 'clear') setPinnedRunId(null);
     if (!ok) setError('The run changed. Reopen the panel to see its current state.');
   }
 
@@ -294,14 +366,20 @@ function App() {
   const showExplorerTabs = Boolean(hasResult && activeRun!.result!.status !== 'failed' && analysis);
 
   return (
-    <div className={styles.shell}>
+    <div className={`${styles.shell} ${isFullView ? styles.shellFull : ''}`}>
       <header className={styles.appHeader}>
         <div className={styles.brand}>
-          <ScanText size={21} aria-hidden="true" />
+          <ScanText size={19} aria-hidden="true" />
           <b>CivicLens</b>
         </div>
         <small className={styles.headerMeta}>
-          {isDemo ? 'Synthetic Demo' : showExplorerTabs ? 'Comment Explorer' : 'Collector'}
+          {isDemo
+            ? 'Synthetic Demo'
+            : isFullView
+              ? 'Full Analysis View'
+              : showExplorerTabs
+                ? 'Comment Explorer'
+                : 'Collector'}
         </small>
       </header>
 
@@ -324,6 +402,8 @@ function App() {
           run={activeRun}
           outcome={outcome}
           isDemo={isDemo}
+          isFullView={isFullView}
+          onOpenFullView={showExplorerTabs ? () => void openFullView() : undefined}
           onClear={() => (isDemo ? exitDemo() : void command('clear'))}
         />
       )}
@@ -360,14 +440,23 @@ function App() {
       )}
 
       <main ref={scrollAreaRef} className={styles.scrollArea}>
-        {!activeRun && (
+        {fullViewSessionStale ? (
+          <SessionUnavailableView
+            hasReplacement={Boolean(liveRun)}
+            onLoadReplacement={liveRun ? () => setPinnedRunId(liveRun.id) : undefined}
+            onStartNew={() => {
+              setPinnedRunId(null);
+              if (liveRun?.result) void command('clear');
+            }}
+          />
+        ) : !activeRun && handoffLoaded ? (
           <AnalyzeForm
             onError={setError}
             onStartDemo={(fixtureId, includeReplies) => runSyntheticAnalysis(fixtureId, includeReplies)}
           />
-        )}
+        ) : null}
 
-        {liveRun && !liveRun.result && (
+        {!fullViewSessionStale && !isDemo && liveRun && !liveRun.result && (
           <RunningView run={liveRun} onCancel={() => void command('cancel')} />
         )}
 
@@ -397,6 +486,7 @@ function App() {
                 outcome={outcome}
                 analysis={analysis}
                 unlinkedReplies={commentIndex.unlinkedReplies}
+                isFullView={isFullView}
                 onOpenComments={() => {
                   setLabelFilter('all');
                   setTopicFilterId(null);
@@ -435,6 +525,7 @@ function App() {
                 highlightedRef={highlightedRef}
                 pendingJumpRef={pendingJumpRef}
                 scrollRootRef={scrollAreaRef}
+                isFullView={isFullView}
                 onQueryChange={setQuery}
                 onKindChange={setKind}
                 onLabelFilterChange={setLabelFilter}
@@ -451,6 +542,7 @@ function App() {
                 analysis={analysis}
                 commentIndex={commentIndex}
                 focusedTopicId={focusedTopicId}
+                isFullView={isFullView}
                 onOpenComments={() => {
                   setLabelFilter('all');
                   setTopicFilterId(null);
@@ -483,10 +575,10 @@ function App() {
       </main>
 
       <footer className={styles.appFooter}>
-        <ShieldCheck size={15} aria-hidden="true" />
+        <ShieldCheck size={14} aria-hidden="true" />
         <span>
           {isDemo
-            ? 'Synthetic demo mode · No live Facebook data is modified or classified'
+            ? 'Synthetic demo · Simulated NLP results (never applied to live Facebook comments)'
             : 'Local session only · Background tab closes when finished'}
         </span>
       </footer>

@@ -17,6 +17,7 @@ export function TopicsTab({
   analysis,
   commentIndex,
   focusedTopicId,
+  isFullView,
   onOpenComments,
   onOpenActionableComments,
   onFilterByTopic,
@@ -27,12 +28,16 @@ export function TopicsTab({
   analysis: AnalysisResult;
   commentIndex: CommentIndex;
   focusedTopicId: string | null;
+  isFullView: boolean;
   onOpenComments: () => void;
   onOpenActionableComments: () => void;
   onFilterByTopic: (topicId: string) => void;
   onJumpToComment: (commentRef: string) => void;
   onRetryAnalysis?: () => void;
 }) {
+  const [selectedTopicId, setSelectedTopicId] = useState<string | null>(
+    focusedTopicId ?? analysis.topics.items[0]?.topicId ?? null,
+  );
   const [expandedTopics, setExpandedTopics] = useState<ReadonlySet<string>>(() => {
     const initial = new Set<string>();
     if (focusedTopicId) initial.add(focusedTopicId);
@@ -41,14 +46,18 @@ export function TopicsTab({
   });
 
   useEffect(() => {
-    if (!focusedTopicId) return;
-    setExpandedTopics(prev => {
-      if (prev.has(focusedTopicId)) return prev;
-      const next = new Set(prev);
-      next.add(focusedTopicId);
-      return next;
-    });
-  }, [focusedTopicId]);
+    if (focusedTopicId) {
+      setSelectedTopicId(focusedTopicId);
+      setExpandedTopics(prev => {
+        if (prev.has(focusedTopicId)) return prev;
+        const next = new Set(prev);
+        next.add(focusedTopicId);
+        return next;
+      });
+    } else if (analysis.topics.items[0] && !analysis.topics.items.some(t => t.topicId === selectedTopicId)) {
+      setSelectedTopicId(analysis.topics.items[0].topicId);
+    }
+  }, [focusedTopicId, analysis.topics.items, selectedTopicId]);
 
   function toggleTopic(topicId: string) {
     setExpandedTopics(prev => {
@@ -176,6 +185,146 @@ export function TopicsTab({
     return idx !== undefined ? commentIndex.items[idx]?.comment : undefined;
   };
 
+  const unassignedCard = topics.unassignedCommentRefs.length > 0 && (
+    <section className={styles.card} aria-label="Unassigned actionable suggestions">
+      <div className={styles.rowBetween}>
+        <h3>Unassigned suggestions</h3>
+        <span className={styles.neutralPill}>
+          {topics.unassignedCommentRefs.length}{' '}
+          {topics.unassignedCommentRefs.length === 1 ? 'suggestion' : 'suggestions'}
+        </span>
+      </div>
+      <p className={styles.muted}>
+        These actionable suggestions did not match a larger group and were not forced into an
+        unrelated topic.
+      </p>
+      <div className={styles.evidenceList}>
+        {topics.unassignedCommentRefs.map(ref => {
+          const record = commentByRef(ref);
+          if (!record) return null;
+          return (
+            <div key={ref} className={styles.evidenceItem}>
+              <div className={styles.rowBetween}>
+                <span className={styles.refTag}>{ref}</span>
+                <button
+                  type="button"
+                  className={styles.linkBtn}
+                  onClick={() => onJumpToComment(ref)}
+                >
+                  View in Comments
+                </button>
+              </div>
+              <p className={styles.evidenceText}>{truncateComment(record.text, 160, 3)}</p>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+
+  if (isFullView) {
+    const active = topics.items.find(t => t.topicId === selectedTopicId) ?? topics.items[0];
+    const activePct = active && counts.actionable > 0
+      ? Math.round((active.commentRefs.length / counts.actionable) * 100)
+      : 0;
+
+    return (
+      <section className={styles.topicsSplit} aria-label="Discovered topics">
+        <div className={styles.stack}>
+          <div className={styles.card}>
+            <h2>
+              {topics.items.length} {topics.items.length === 1 ? 'topic' : 'topics'} from{' '}
+              {counts.actionable} actionable {counts.actionable === 1 ? 'suggestion' : 'suggestions'}
+            </h2>
+            <p className={styles.muted}>
+              Derived exclusively from actionable comments in the analyzed sample.
+              {topics.overlappingAssignments && ' Suggestions may appear in multiple topics.'}
+            </p>
+          </div>
+          <div className={styles.topicPreviewList}>
+            {topics.items.map(topic => {
+              const pct = counts.actionable > 0
+                ? Math.round((topic.commentRefs.length / counts.actionable) * 100)
+                : 0;
+              const isSelected = active?.topicId === topic.topicId;
+              return (
+                <button
+                  key={topic.topicId}
+                  type="button"
+                  aria-current={isSelected ? 'true' : undefined}
+                  className={`${styles.topicPreviewRow} ${isSelected ? styles.topicSelected : ''}`}
+                  onClick={() => setSelectedTopicId(topic.topicId)}
+                >
+                  <div className={styles.rowBetween}>
+                    <strong>{topic.label}</strong>
+                    <span className={styles.chip}>
+                      {topic.commentRefs.length} · {pct}%
+                    </span>
+                  </div>
+                  <div className={styles.miniBarTrack} aria-hidden="true">
+                    <div className={styles.miniBarFill} style={{ width: `${pct}%` }} />
+                  </div>
+                  <span className={styles.muted}>{topic.keywords.slice(0, 4).join(' · ')}</span>
+                </button>
+              );
+            })}
+          </div>
+          {unassignedCard}
+        </div>
+
+        {active && (
+          <article className={styles.card}>
+            <div className={styles.rowBetween}>
+              <h2>{active.label}</h2>
+              <span className={styles.chip}>
+                {active.commentRefs.length} {active.commentRefs.length === 1 ? 'suggestion' : 'suggestions'} ({activePct}%)
+              </span>
+            </div>
+            <div className={styles.miniBarTrack} aria-hidden="true">
+              <div className={styles.miniBarFill} style={{ width: `${activePct}%` }} />
+            </div>
+            <div className={styles.keywordList} aria-label="Representative keywords">
+              {active.keywords.map(kw => (
+                <span key={kw} className={styles.keywordPill}>{kw}</span>
+              ))}
+            </div>
+            <div className={styles.rowBetween}>
+              <strong className={styles.muted}>Supporting comments ({active.commentRefs.length})</strong>
+              <button
+                type="button"
+                className={styles.linkBtn}
+                onClick={() => onFilterByTopic(active.topicId)}
+              >
+                Filter in Comments
+              </button>
+            </div>
+            <div className={styles.evidenceList}>
+              {active.commentRefs.map(ref => {
+                const record = commentByRef(ref);
+                if (!record) return null;
+                return (
+                  <div key={ref} className={styles.evidenceItem}>
+                    <div className={styles.rowBetween}>
+                      <span className={styles.refTag}>{ref}</span>
+                      <button
+                        type="button"
+                        className={styles.linkBtn}
+                        onClick={() => onJumpToComment(ref)}
+                      >
+                        View in Comments
+                      </button>
+                    </div>
+                    <p className={styles.evidenceText}>{record.text}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </article>
+        )}
+      </section>
+    );
+  }
+
   return (
     <section className={styles.stack} aria-label="Discovered topics">
       <div className={styles.card}>
@@ -267,42 +416,7 @@ export function TopicsTab({
         );
       })}
 
-      {topics.unassignedCommentRefs.length > 0 && (
-        <section className={styles.card} aria-label="Unassigned actionable suggestions">
-          <div className={styles.rowBetween}>
-            <h3>Unassigned suggestions</h3>
-            <span className={styles.neutralPill}>
-              {topics.unassignedCommentRefs.length}{' '}
-              {topics.unassignedCommentRefs.length === 1 ? 'suggestion' : 'suggestions'}
-            </span>
-          </div>
-          <p className={styles.muted}>
-            These actionable suggestions did not match a larger group and were not forced into an
-            unrelated topic.
-          </p>
-          <div className={styles.evidenceList}>
-            {topics.unassignedCommentRefs.map(ref => {
-              const record = commentByRef(ref);
-              if (!record) return null;
-              return (
-                <div key={ref} className={styles.evidenceItem}>
-                  <div className={styles.rowBetween}>
-                    <span className={styles.refTag}>{ref}</span>
-                    <button
-                      type="button"
-                      className={styles.linkBtn}
-                      onClick={() => onJumpToComment(ref)}
-                    >
-                      View in Comments
-                    </button>
-                  </div>
-                  <p className={styles.evidenceText}>{truncateComment(record.text, 160, 3)}</p>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
+      {unassignedCard}
     </section>
   );
 }

@@ -8,6 +8,7 @@ import {
   FlaskConical,
   Info,
   Loader2,
+  Maximize2,
   RotateCcw,
   Trash2,
   XCircle,
@@ -356,11 +357,15 @@ export function SourceBar({
   run,
   outcome,
   isDemo,
+  isFullView,
+  onOpenFullView,
   onClear,
 }: {
   run: Run;
   outcome: OutcomeSummary;
   isDemo: boolean;
+  isFullView: boolean;
+  onOpenFullView?: () => void;
   onClear: () => void;
 }) {
   const [confirmChange, setConfirmChange] = useState(false);
@@ -377,7 +382,7 @@ export function SourceBar({
       <div className={styles.sourceTop}>
         <div className={styles.sourceMeta}>
           <span className={`${styles.badge} ${styles['tone_' + outcome.tone]}`}>
-            <ToneIcon size={13} aria-hidden="true" />
+            <ToneIcon size={12} aria-hidden="true" />
             {outcome.badge}
           </span>
           <span className={styles.surfaceTag}>{formatSurface(run.target.surface)}</span>
@@ -394,7 +399,7 @@ export function SourceBar({
               title={run.target.url}
             >
               {shortPostLabel(run.target.url)}
-              <ExternalLink size={12} aria-hidden="true" />
+              <ExternalLink size={11} aria-hidden="true" />
             </a>
           )}
         </div>
@@ -407,6 +412,17 @@ export function SourceBar({
           >
             Post details
           </button>
+          {!isFullView && onOpenFullView && (
+            <button
+              type="button"
+              className={styles.iconTextBtn}
+              onClick={onOpenFullView}
+              title="Open this same session in a full browser tab without recollecting"
+            >
+              <Maximize2 size={12} aria-hidden="true" />
+              Open in full view
+            </button>
+          )}
           {!isDemo && (
             <>
               <button
@@ -423,7 +439,7 @@ export function SourceBar({
                 onClick={onClear}
                 title="Clear current session results and analyze another post"
               >
-                <Trash2 size={13} aria-hidden="true" />
+                <Trash2 size={12} aria-hidden="true" />
                 Clear results
               </button>
             </>
@@ -435,7 +451,7 @@ export function SourceBar({
         <div className={styles.sourceDetails}>
           <p className={styles.detailUrl}>{run.target.url}</p>
           <p className={styles.muted}>
-            {isDemo ? 'Synthetic fixture' : run.foreground ? 'Foreground troubleshooting' : 'Background tab'} ·{' '}
+            {isDemo ? 'Synthetic fixture' : run.foreground ? 'Foreground' : 'Background tab'} ·{' '}
             {run.options.includeReplies ? 'Replies collected' : 'Top-level collected'} ·{' '}
             {run.automatic ? 'Automatic limits' : 'Custom limits'}
           </p>
@@ -447,7 +463,7 @@ export function SourceBar({
           <p>Analyzing another post will clear this session’s collected comments.</p>
           <div className={styles.confirmActions}>
             <button type="button" className={styles.primaryBtnSm} onClick={onClear}>
-              <RotateCcw size={14} aria-hidden="true" />
+              <RotateCcw size={13} aria-hidden="true" />
               Analyze another post
             </button>
             <button
@@ -460,6 +476,41 @@ export function SourceBar({
           </div>
         </div>
       )}
+    </section>
+  );
+}
+
+export function SessionUnavailableView({
+  hasReplacement,
+  onLoadReplacement,
+  onStartNew,
+}: {
+  hasReplacement: boolean;
+  onLoadReplacement?: () => void;
+  onStartNew: () => void;
+}) {
+  return (
+    <section className={styles.card} role="status">
+      <div className={styles.bannerHeader}>
+        <Info size={18} aria-hidden="true" />
+        <h1>{hasReplacement ? 'A newer session is active' : 'Session unavailable'}</h1>
+      </div>
+      <p className={styles.subtitle}>
+        {hasReplacement
+          ? 'Another post replaced the session you opened in this full-page tab. CivicLens did not substitute it automatically.'
+          : 'This analysis session was cleared or expired when the browser session ended.'}
+      </p>
+      <div className={styles.confirmActions}>
+        {hasReplacement && onLoadReplacement && (
+          <button type="button" className={styles.primaryBtnSm} onClick={onLoadReplacement}>
+            View current session
+          </button>
+        )}
+        <button type="button" className={styles.ghostBtnSm} onClick={onStartNew}>
+          <RotateCcw size={13} aria-hidden="true" />
+          Start a new analysis
+        </button>
+      </div>
     </section>
   );
 }

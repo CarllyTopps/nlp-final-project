@@ -72,13 +72,13 @@ export interface OutcomeSummary {
 }
 
 const stopReasons: Record<string, string> = {
-  observation_timeout: 'Reached the observation time limit before the thread could be verified as exhausted.',
-  collection_stalled: 'Stopped after no new eligible comments or loading controls appeared.',
-  action_limit: 'Reached the interaction budget before the thread could be verified as exhausted.',
-  record_limit: 'Reached the maximum record limit for this run.',
-  cancelled: 'Stopped at your request; comments collected before cancellation were retained.',
-  load_action_failed: 'Stopped because a comment loading control could not be activated safely.',
-  coverage_unknown: 'Collected visible comments, but Facebook does not expose a verifiable eligible total.',
+  observation_timeout: 'Reached the time limit before all comments could be confirmed; more comments may exist on Facebook.',
+  collection_stalled: 'Stopped after no more eligible comments loaded.',
+  action_limit: 'Reached the interaction limit before all comments could be confirmed.',
+  record_limit: 'Reached the maximum comment limit for this run.',
+  cancelled: 'Stopped at your request; comments collected before cancellation were kept.',
+  load_action_failed: 'Stopped because a Facebook comment control could not be activated safely.',
+  coverage_unknown: 'Collected visible comments; Facebook does not expose a verifiable eligible total.',
 };
 
 const failureDetails: Record<string, { headline: string; guidance: string | null }> = {
@@ -149,16 +149,19 @@ export function summarizeOutcome(run: Run): OutcomeSummary {
     : `${coverage.reportedEligibleTotal} reported`;
   const coverageLine = `${coverage.topLevel.collected} top-level · ${replySummary} · ${eligibleSummary}`;
 
+  const coverageStateLabel = (state: string) =>
+    state === 'incomplete' ? 'partial' : state;
+
   const diagnostics: DiagnosticRow[] = [
-    { label: 'Mode', value: `${run.foreground ? 'Foreground troubleshooting' : 'Background tab'} · ${run.automatic ? 'Automatic limits' : 'Custom limits'}` },
+    { label: 'Collection mode', value: `${run.foreground ? 'Foreground' : 'Background tab'} · ${run.automatic ? 'Automatic limits' : 'Custom limits'}` },
     ...(run.resolutionMs !== undefined ? [{ label: 'Share resolved', value: formatSeconds(run.resolutionMs) }] : []),
     { label: 'First comments', value: run.firstMs === null ? 'None observed' : formatSeconds(run.firstMs) },
-    { label: 'Total elapsed', value: formatSeconds(run.elapsedMs ?? 0) },
+    { label: 'Total time', value: formatSeconds(run.elapsedMs ?? 0) },
     { label: 'Actions used', value: `${run.actions} / ${run.options.maxActions}` },
-    { label: 'Top-level coverage', value: `${coverage.topLevel.collected} (${coverage.topLevel.state})` },
-    { label: 'Replies coverage', value: `${coverage.replies.collected} (${coverage.replies.state})` },
-    { label: 'Skipped candidates', value: String(coverage.skippedCandidates) },
-    { label: 'Duplicates suppressed', value: String(coverage.duplicatesSuppressed) },
+    { label: 'Top-level comments', value: `${coverage.topLevel.collected} (${coverageStateLabel(coverage.topLevel.state)})` },
+    { label: 'Replies', value: `${coverage.replies.collected} (${coverageStateLabel(coverage.replies.state)})` },
+    { label: 'Excluded items', value: String(coverage.skippedCandidates) },
+    { label: 'Duplicates removed', value: String(coverage.duplicatesSuppressed) },
     { label: 'Diagnostic codes', value: result.issues.map(i => i.code).join(', ') || 'none' },
   ];
 

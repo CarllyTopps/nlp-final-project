@@ -1,0 +1,18 @@
+{
+  "name": "civiclens-collector-harness",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test tests/harness.test.ts"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.1.0",
+    "@types/node": "24.19.5",
+    "esbuild": "^0.27.0",
+    "playwright": "1.66.0",
+    "typescript": "7.0.2"
+  }
+}

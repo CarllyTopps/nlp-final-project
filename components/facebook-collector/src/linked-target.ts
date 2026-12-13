@@ -1,0 +1,63 @@
+import { parsePostUrl } from './contracts.ts';
+import type { Issue, PostTarget } from './contracts.ts';
+import { accessIssue, routeAccessSignal, statusAccessSignal } from './facebook/access.ts';
+
+const origin = 'https://www.facebook.com';
+
+function facebookUrl(input: string) {
+  if (!URL.canParse(input)) return null;
+  const url = new URL(input);
+  return [origin, 'https://facebook.com'].includes(url.origin) && !url.username && !url.password ? url : null;
+}
+
+export function parseLinkedTarget(input: string): PostTarget | null {
+  const url = facebookUrl(input);
+  if (!url || ['comment_id', 'reply_comment_id', 'next', 'redirect_uri'].some(key => url.searchParams.has(key))) return null;
+  const group = url.pathname.match(/^\/groups\/([\w.]+)\/(?:permalink|posts)\/(\d+)\/?$/);
+  if (group) return { surface: 'regular', id: group[2], url: origin + '/groups/' + group[1] + '/permalink/' + group[2] + '/' };
+  const target = parsePostUrl(input);
+  if (target?.surface !== 'photo') return target;
+  const sets = url.searchParams.getAll('set');
+  const owners = url.searchParams.getAll('idorvanity');
+  if (!sets.length && !owners.length) return target;
+  if (sets.length === 1 && /^a\.\d+$/.test(sets[0]) && !owners.length) {
+    return { ...target, url: target.url + '&set=' + sets[0] };
+  }
+  if (sets.length !== 1 || !/^gm\.\d+$/.test(sets[0]) || owners.length !== 1 || !/^\d+$/.test(owners[0])) return null;
+  return { ...target, url: target.url + '&set=' + sets[0] + '&idorvanity=' + owners[0] };
+}
+
+type Resolution = { target: PostTarget } | { issue: Issue };
+
+export async function resolveLinkedTarget(input: string, approved: string, signal?: AbortSignal,
+  request: typeof fetch = fetch): Promise<Resolution> {
+  const url = facebookUrl(input);
+  if (!url || input !== approved) {
+    return { issue: { code: 'authorization_required', message: 'Authorize the exact input URL before resolution.' } };
+  }
+  const direct = parseLinkedTarget(input);
+  if (direct) return { target: direct };
+  if (url.origin !== origin || !/^\/share\/[pv]\/[a-zA-Z0-9]+\/?$/.test(url.pathname) || url.search || url.hash) {
+    return { issue: { code: 'invalid_target', message: 'Use a supported permalink or clean Facebook share URL.' } };
+  }
+
+  // Node fetch only. Never send the profile, forward a cookie, or follow a Location automatically.
+  const timeout = AbortSignal.timeout(10_000);
+  const response = await request(url, {
+    redirect: 'manual', credentials: 'omit', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  }).catch(() => null);
+  await response?.body?.cancel().catch(() => undefined);
+  const access = response && statusAccessSignal(response.status);
+  if (access) return { issue: accessIssue(access) };
+  const next = response?.headers.get('location');
+  if (response && [301, 302, 303, 307, 308].includes(response.status) && next && URL.canParse(next, origin)) {
+    const dest = new URL(next, origin);
+    if (dest.origin === origin) {
+      const gate = routeAccessSignal(dest.href);
+      if (gate) return { issue: accessIssue(gate) };
+      const target = parseLinkedTarget(dest.href);
+      if (target) return { target };
+    }
+  }
+  return { issue: { code: 'unresolved_share', message: 'No single supported Facebook post redirect was verified.' } };
+}

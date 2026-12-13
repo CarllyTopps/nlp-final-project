@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8">
+<aside role="complementary">
+  <h2>Comments</h2>
+  <div id="comments"></div>
+  <span id="count">6 of 9</span>
+  <div role="button" id="more">View 3 more comments</div>
+</aside>
+<script>
+  const list = document.getElementById('comments');
+  function comment(id, body) {
+    list.insertAdjacentHTML('beforeend', '<article role="article" aria-label="Comment by Test">' +
+      body + '<a href="/reel/404?comment_id=' + id + '">1h</a></article>');
+  }
+  comment(1, '<div dir="auto">Ayusin po.<br>Please fix the road. <img alt="🙏🏽"></div>');
+  comment(2, '<div dir="auto"><img alt="🇵🇭"><img alt="❤️"></div>');
+  comment(3, '<div dir="auto">Salamat!</div>');
+  comment(4, '<img alt="Sticker of a cat">');
+  comment(5, '<img alt="GIF">');
+  comment(6, '<a href="/photo/?fbid=100"><img alt="Photo description"></a>');
+  document.getElementById('more').onclick = function () {
+    comment(7, '<div dir="auto">Salamat!</div>');
+    comment(8, '<div dir="auto">More buses po.</div>');
+    comment(9, '<div dir="auto">🚌</div>');
+    document.getElementById('count').innerText = '9 of 9';
+    this.remove();
+  };
+</script>

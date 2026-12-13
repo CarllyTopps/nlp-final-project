@@ -1,10 +1,10 @@
 # Facebook collector proof-of-concept implementation plan
 
-**Status: Proposed for approval.** Scope is the collector only. See the [technical specification](specification.md) for alternatives, data semantics, and limits. No implementation or live collection is authorized by this plan alone.
+**Status: Offline suite and opt-in Chromium runner implemented.** See the [technical specification](specification.md) for data semantics and limits. The [live trials](retrieval-evaluation.md) exercised selected authorized posts. POC-07 remains open because those posts lacked a known list of expected comments and reply relationships.
 
-**Goal:** Use a local runner to produce validated JSON from one supported post, with evidence from deterministic fixtures and a separately authorized live smoke test.
+**Goal:** Use the local runner to exercise collection, maintain deterministic regressions, and verify Facebook compatibility on individually authorized posts.
 
-**Architecture:** Browser-compatible extractor and result builder, plus a thin Playwright runner. **Proposed stack:** TypeScript, Node.js, and Playwright Chromium. Exact tool versions are chosen after approval.
+**Architecture:** Browser-compatible extractor and result builder, plus a Playwright runner. **Stack:** TypeScript, Node.js, and Playwright Chromium.
 
 ## Proposed work sequence
 
@@ -32,6 +32,8 @@ The suggested module paths are for review. Keep the browser runner and fixture h
 
 Keep local fixtures deterministic and use one agreed desktop Chromium configuration first. A fixture pass is not evidence that the current Facebook layout still works. An authorized smoke run verifies the stated layout, locale, and browser at the time of testing. Wider compatibility needs separate evidence.
 
-## Approval gate
+## Live approval gate
 
-Confirm the proposed stack, initial URL/layout and locale, JSON semantics, budgets, and the permitted live target and interactions listed in the [technical specification](specification.md#open-approvals). Once the offline scope is approved, work can start on fixtures and the local runner while live permission is pending. The NLP engine and Chrome extension interface remain outside this plan.
+The fixture suite covers both reply modes, independent top-level and reply coverage, off-target navigation, and record budgets above 100. Rendered regression cases exercise candidate permalink rules for regular, photo, video, and Reel posts. Confirm the target and interactions in the [technical specification](specification.md#open-live-decisions) before running POC-07.
+
+Start with an approved regular post and run with replies disabled and enabled. Check dynamically loaded comments using only permitted visible controls. Repeat separately for photo posts, video posts, group posts and Reels when approved targets are available. The [live URL evaluation](retrieval-evaluation.md) verifies bounded automatic actions on selected layouts. POC-07 still requires seeded text and known thread membership for a ground-truth comparison.

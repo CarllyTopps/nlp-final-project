@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CivicLens Collector Harness</title>
+<link rel="stylesheet" href="popup.css">
+<main>
+  <h1>Collector harness</h1>
+  <p id="target" aria-live="polite">Checking the active tab…</p>
+  <form hidden>
+    <label><input type="checkbox" id="approved" required> I have approval to collect from this post.</label>
+    <label><input type="checkbox" id="replies"> Include visible replies</label>
+    <button type="submit">Collect visible comments</button>
+  </form>
+  <p id="status" role="status"></p>
+  <dl id="counts" hidden>
+    <dt>Collected</dt><dd id="total"></dd>
+    <dt>Top-level coverage</dt><dd id="top"></dd>
+    <dt>Reply coverage</dt><dd id="reply"></dd>
+    <dt>Eligible total</dt><dd id="eligible"></dd>
+  </dl>
+  <details id="details" hidden>
+    <summary>Diagnostics</summary>
+    <pre id="diagnostics"></pre>
+  </details>
+</main>
+<script src="popup.js" defer></script>
+</html>

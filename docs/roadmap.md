@@ -1,6 +1,6 @@
 # Development roadmap
 
-**Status: Proposed sequence.** The project is in product specification review. Dates and owners are open.
+**Status: Proposed sequence.** The standalone collector milestone is ready for review. Product and deployment decisions remain open.
 
 1. **Approve the specifications.** Review the [CivicLens MVP and acceptance checks](requirements.md#proposed-mvp-acceptance-checks). Resolve the pilot access path, privacy ownership and data flow, shared contracts, research evaluation, and demo environment before assigning implementation.
 2. **Prove the components independently.** Evaluate the classifier and topic approach on approved data. Verify the collector against fixtures and an authorized post. Build the extension against synthetic analysis responses. These tracks can proceed in parallel once their respective specifications are approved.
@@ -9,4 +9,4 @@
 
 Use the [open requirements](requirements.md#open-decisions-for-approval) and [decision log](decisions/README.md) to track blockers before assigning implementation.
 
-The proposed [standalone Facebook collector proof of concept](../components/facebook-collector/proof-of-concept-plan.md) can proceed after its own specification approval. Its offline fixture checks are separate from authorization for live testing.
+The [standalone evaluation](../components/facebook-collector/retrieval-evaluation.md) records URL-only collection on selected authorized posts. All nonempty live batches were partial. The [seeded live comparison (POC-07)](../components/facebook-collector/proof-of-concept-plan.md#acceptance-matrix) and the [extension harness live check](decisions/0003-authorized-collector-harness.md#acceptance-and-follow-up) remain separate, pending checks.

@@ -21,3 +21,19 @@ These instructions govern the repository. Start with the [documentation index](d
 - Update affected contracts, component docs, and tests together when a boundary changes. Record durable architectural choices in the [decision log](docs/decisions/README.md).
 - Treat draft designs as proposals. Escalate conflicts with approved specs and record unresolved decisions before implementing behavior that depends on them.
 - Follow the [security and data handling guidelines](docs/security.md). Review the staged diff before committing and confirm the push result afterward.
+
+## Branch names
+
+Use a descriptive lowercase kebab-case name after the prefix, such as `feat/fb-comments-scraper`. Use the branch for its existing scope when appropriate. Create a new branch for a distinct change and avoid agent-specific prefixes such as `codex/`.
+
+| Prefix | Purpose |
+| --- | --- |
+| `feat/` | New functionality |
+| `fix/` | Bug fixes |
+| `refactor/` | Code restructuring |
+| `docs/` | Documentation changes |
+| `test/` | Testing improvements |
+| `chore/` | Maintenance and configuration |
+| `perf/` | Performance improvements |
+| `ci/` | CI/CD changes |
+| `experiment/` | Research experiments |

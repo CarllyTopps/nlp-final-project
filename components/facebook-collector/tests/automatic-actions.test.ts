@@ -70,6 +70,25 @@ test('action limit and cancellation preserve trusted partial records', async () 
   assert.equal(result.coverage.collected, 1);
 });
 
+test('loads an open Reel panel without a post link only when the panel verifies its Reel', async () => {
+  const loaded = record(2, 'Second');
+  const html = fixture(`thread.insertAdjacentHTML('beforeend', ${JSON.stringify(loaded)});`)
+    .replace('<a href="/reel/404">Permalink</a>', '')
+    .replace('aria-label="Comments" hidden', 'aria-label="Comments"');
+  for (const [document, expected] of [
+    [html, ['First', 'Second']],
+    [html.replace(record(1, 'First'), record(1, 'First') + record(4, 'Foreign').replace('/reel/404', '/reel/999')), ['First']],
+    [html.replace('<main>', '<main><a href="/reel/999">Foreign post</a>'), ['First']],
+  ] as const) {
+    const actions: string[] = [];
+    const result = await inspect(document, false, 5, { progress: (_, fields) => {
+      if (typeof fields.action === 'string') actions.push(fields.action);
+    } });
+    assert.deepEqual(result.comments.map(item => item.text), expected);
+    assert.deepEqual(actions, expected.length === 2 ? ['load_comments'] : []);
+  }
+});
+
 test('discards observed records if loading displays a gate or changes the target', async () => {
   for (const [action, code] of [
     [`document.body.insertAdjacentHTML('beforeend', ${JSON.stringify(gate)});`, 'login_required'],

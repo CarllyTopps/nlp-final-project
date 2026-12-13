@@ -12,12 +12,16 @@ export function findCommentControl({ target, includeReplies, acted }: {
   const visible = (element: Element) => element.getClientRects().length > 0
     && getComputedStyle(element).visibility === 'visible' && !element.closest('[hidden], [inert], [aria-hidden="true"]');
   const expected = new URL(target.url);
-  const postLink = (link: HTMLAnchorElement) => {
+  const facebookLink = (link: HTMLAnchorElement) => {
     if (!URL.canParse(link.href)) return null;
     const url = new URL(link.href);
     if (url.protocol !== 'https:' || !['facebook.com', 'www.facebook.com'].includes(url.hostname)
-        || url.port || url.username || url.password
-        || url.searchParams.has('comment_id') || url.searchParams.has('reply_comment_id')) return null;
+        || url.port || url.username || url.password) return null;
+    return url;
+  };
+  const postLink = (link: HTMLAnchorElement) => {
+    const url = facebookLink(link);
+    if (!url || url.searchParams.has('comment_id') || url.searchParams.has('reply_comment_id')) return null;
     const path = url.pathname.replace(/\/$/, '');
     const slugPermalink = /^\/(?:[\w.]+\/(?:posts|videos)\/|reel\/)[\w]+$/.test(path);
     const queryPermalink = /^\/(?:photo(?:\.php)?|watch|video\.php|permalink\.php|story\.php)$/.test(path)
@@ -43,10 +47,31 @@ export function findCommentControl({ target, includeReplies, acted }: {
     const scope = url && strongestScope(link);
     if (url && scope) postScopes.set(scope, postScopes.get(scope) !== false && samePost(url));
   }
+  const verifiedPanels = new Map<Element, boolean>();
+  const hasSameReelComments = (region: Element) => {
+    const verified = verifiedPanels.get(region);
+    if (verified !== undefined) return verified;
+    let matched = false;
+    for (const link of region.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      if (!visible(link) || link.closest(thread) !== region || link.closest('[dir="auto"]')) continue;
+      const article = link.closest('[role="article"][aria-label]');
+      if (!article || !region.contains(article) || !/^(comment|reply) by\s/i.test(article.getAttribute('aria-label') ?? '')) continue;
+      const url = facebookLink(link);
+      if (!url?.searchParams.has('comment_id')) continue;
+      const ids = url.searchParams.getAll('comment_id');
+      if (!samePost(url) || ids.length !== 1 || !ids[0]) {
+        verifiedPanels.set(region, false);
+        return false;
+      }
+      matched = true;
+    }
+    verifiedPanels.set(region, matched);
+    return matched;
+  };
   const candidates: { kind: CommentAction; element: HTMLElement }[] = [];
   const diagnostics = {
     openLabels: 0, loadLabels: 0, replyLabels: 0, missingPostScope: 0,
-    missingPanelEvidence: 0, blockedOrDisabled: 0, ambiguous: false, alreadyTried: 0,
+    missingPanelEvidence: 0, blockedOrDisabled: 0, ambiguous: false, alreadyTried: 0, verifiedReelPanel: 0,
   };
   for (const element of document.querySelectorAll<HTMLElement>('button, [role="button"]')) {
     if (!visible(element)) continue;
@@ -65,11 +90,15 @@ export function findCommentControl({ target, includeReplies, acted }: {
       continue;
     }
     const scope = strongestScope(element);
-    if (!scope || postScopes.get(scope) !== true) {
+    const region = element.closest(thread);
+    const postScope = scope ? postScopes.get(scope) : undefined;
+    const reelPanel = kind === 'load_comments' && target.surface === 'reel' && postScope === undefined
+      && scope && region && scope.contains(region) && hasSameReelComments(region);
+    if (!scope || (postScope !== true && !reelPanel)) {
       diagnostics.missingPostScope++;
       continue;
     }
-    const region = element.closest(thread);
+    if (reelPanel) diagnostics.verifiedReelPanel++;
     const panelId = element.getAttribute('aria-controls');
     const controlled = panelId ? document.getElementById(panelId) : null;
     const hasPanel = kind === 'open_comments'

@@ -1,9 +1,8 @@
 import { chromium } from 'playwright';
 import type { Browser, BrowserContext, Page } from 'playwright';
-import { setTimeout as delay } from 'node:timers/promises';
-import { CommentBatch, failure } from './result.ts';
+import { failure } from './result.ts';
 import { offlineDefaults, parsePostUrl } from './contracts.ts';
-import type { CollectionOptions, CollectionResult, Issue, PostTarget } from './contracts.ts';
+import type { CollectionOptions, CollectionResult, PostTarget, Snapshot } from './contracts.ts';
 import { fixtureAdapterFor } from './facebook/adapter.ts';
 import type { BrowserAdapter } from './facebook/adapter.ts';
 import { readFacebookThread } from './facebook/rendered.ts';
@@ -13,6 +12,8 @@ import type { DebugLog } from './debug.ts';
 import { launchCollectorProfile } from './profile.ts';
 import { PlaywrightCommentControls } from './playwright-controls.ts';
 import { inspectControlClicks } from './facebook/inspect-controls.ts';
+import { actionLimit, cancelled, collectFromProvider } from './provider.ts';
+import type { CollectionProvider } from './provider.ts';
 
 export { parsePostUrl };
 
@@ -21,9 +22,6 @@ export interface CollectionRun {
   progress?: DebugLog;
   inspectControls?: DebugLog;
 }
-
-const cancelled: Issue = { code: 'cancelled', message: 'Collection was cancelled by the operator.' };
-const actionLimit: Issue = { code: 'action_limit', message: 'The action budget was reached before completeness was verified.' };
 
 function validOptions(options: CollectionOptions): boolean {
   const { includeReplies, maxActions, maxRecords, observationMs } = options;
@@ -188,152 +186,91 @@ function checkPage(url: string, target: PostTarget, includeReplies: boolean, fix
 async function observePage(page: Page, target: PostTarget, options: CollectionOptions, adapter?: BrowserAdapter,
   fixture = false, blockedNavigation: () => CollectionResult | undefined = () => undefined, debug?: DebugLog,
   run?: CollectionRun, allowActions = false): Promise<CollectionResult> {
-  const { includeReplies, maxActions, maxRecords, observationMs } = options;
-  const deadline = performance.now() + observationMs;
-  const batch = new CommentBatch(maxRecords, includeReplies);
-  let actions = 0;
-  let recognized = false;
-  let stop: Issue | undefined;
-  let previousDiagnostic = '';
-  let previousProgress = '';
-  let previousControls = '';
-  let nextActionAt = 0;
-  const signal = run?.signal;
+  const { includeReplies, maxActions } = options;
   const progress = run?.progress;
   const inspect = run?.inspectControls;
   const controls = !inspect && allowActions && maxActions > 0 ? new PlaywrightCommentControls(page, target, includeReplies) : undefined;
-  let probe: Awaited<ReturnType<typeof startProbe>> | undefined;
   const startProbe = () => page.evaluateHandle(inspectControlClicks, target);
-  debug?.('observation', { phase: 'started', observationMs, maxRecords, includeReplies });
-  try {
-    while (true) {
-      const invalid = blockedNavigation() ?? checkPage(page.url(), target, includeReplies, fixture, debug);
-      if (invalid) return invalid;
-      const snapshot = adapter
+  let probe: Awaited<ReturnType<typeof startProbe>> | undefined;
+  let latest: Snapshot | undefined;
+  let sawThread = false;
+  let previousDiagnostic = '';
+  let previousControls = '';
+  const provider: CollectionProvider = {
+    checkTarget: () => (blockedNavigation() ?? checkPage(page.url(), target, includeReplies, fixture, debug))?.issues[0],
+    async observe() {
+      latest = adapter
         ? await page.evaluate(adapter.read, { adapter: adapter.layout, postId: target.id, includeReplies })
         : await page.evaluate(readFacebookThread, { target, includeReplies });
       if (debug) {
         const fields = {
-          state: snapshot.state,
-          signal: snapshot.accessSignal ?? (snapshot.nonmodalPasswordBanner ? 'nonmodal_banner_password_field' : 'none'),
-          recognizedRecords: snapshot.records.length,
-          skippedCandidates: snapshot.skipped.top_level + snapshot.skipped.reply,
+          state: latest.state,
+          signal: latest.accessSignal ?? (latest.nonmodalPasswordBanner ? 'nonmodal_banner_password_field' : 'none'),
+          recognizedRecords: latest.records.length,
+          skippedCandidates: latest.skipped.top_level + latest.skipped.reply,
         };
         const signature = JSON.stringify(fields);
         if (signature !== previousDiagnostic) debug('observation', fields);
         previousDiagnostic = signature;
       }
-      if (snapshot.state === 'access_denied') {
-        const issue = snapshot.accessSignal ? accessIssue(snapshot.accessSignal)
+      if (latest.state === 'access_denied') {
+        const issue = latest.accessSignal ? accessIssue(latest.accessSignal)
           : { code: 'access_denied', message: 'The browser displayed an access restriction.' };
-        return failure(null, includeReplies, issue.code, issue.message);
+        return { state: 'failed', issue };
       }
-      if (snapshot.state === 'post_mismatch') return failure(null, includeReplies, 'post_mismatch', 'The rendered post did not match the requested post.');
+      if (latest.state === 'post_mismatch') {
+        return { state: 'failed', issue: { code: 'post_mismatch', message: 'The rendered post did not match the requested post.' } };
+      }
       if (inspect) {
         if (!probe) {
           probe = await startProbe();
           inspect('observation', { phase: 'control_probe_ready', action: 'Click Comments, then click Load more once if available.' });
         }
         const clicks = await probe.evaluate(handle => handle.drain());
-        const moved = blockedNavigation() ?? checkPage(page.url(), target, includeReplies, fixture, debug);
-        if (moved) return moved;
+        const moved = provider.checkTarget();
+        if (moved) return { state: 'failed', issue: moved };
         for (const shape of clicks) inspect('observation', { phase: 'operator_control', ...shape });
       }
-      if (snapshot.state === 'recognized') {
-        recognized = true;
-        batch.observe(snapshot);
+      if (latest.state === 'recognized') {
+        sawThread = true;
+        return { state: 'recognized', postRef: target.url, batch: latest };
       }
-      const fields = { state: snapshot.state, collected: batch.collected, actions, maxActions };
-      const signature = JSON.stringify(fields);
-      if (signature !== previousProgress) progress?.('observation', fields);
-      previousProgress = signature;
-      if (signal?.aborted) {
-        stop = cancelled;
-        break;
+      return { state: 'unrecognized_layout' };
+    },
+  };
+  if (adapter) {
+    provider.plan = async (_, actions) => {
+      if (sawThread && latest?.state !== 'recognized') {
+        return { stop: { code: 'unrecognized_layout', message: 'The recognized thread disappeared before collection finished.' } };
       }
-      if (stop?.code === 'load_action_failed') break;
-      if (snapshot.state === 'recognized') {
-        if (batch.hasOverflow) {
-          stop = { code: 'record_limit', message: 'The configured record budget excluded observed comments.' };
-          break;
-        }
-        if (snapshot.top === 'complete' && ['complete', 'excluded'].includes(snapshot.replies)) break;
-        if (batch.atCapacity) {
-          stop = { code: 'record_limit', message: 'The configured record budget was reached before completeness was verified.' };
-          break;
-        }
-      } else if (adapter && recognized) {
-        stop = { code: 'unrecognized_layout', message: 'The recognized thread disappeared before collection finished.' };
-        break;
+      if (!latest?.canLoad) return sawThread && actions === 0 ? { settled: true } : {};
+      if (actions >= maxActions) return { stop: actionLimit };
+      const layout = adapter.layout;
+      const root = page.locator(layout.root).and(page.locator(`[${layout.postIdAttribute}="${target.id}"]`));
+      const button = root.locator(layout.thread).locator(layout.loadControl).filter({ visible: true });
+      return { action: { kind: 'load_comments', perform: timeout => button.click({ timeout }) } };
+    };
+  } else if (controls) {
+    provider.plan = async (collected, actions) => {
+      if (actions >= maxActions) return { stop: actionLimit };
+      const { next, diagnostics } = await controls.next(collected);
+      const scan = { phase: 'control_scan', ...diagnostics, eligibleAction: next?.kind ?? 'none' };
+      const signature = JSON.stringify(scan);
+      if (signature !== previousControls) {
+        debug?.('observation', scan);
+        if (progress !== debug) progress?.('observation', scan);
+        previousControls = signature;
       }
-      const remaining = deadline - performance.now();
-      if (remaining <= 0) {
-        stop = controls && actions >= maxActions ? actionLimit
-          : { code: 'observation_timeout', message: 'The observation deadline elapsed before completeness was verified.' };
-        break;
-      }
-      if (adapter && snapshot.canLoad) {
-        if (actions >= maxActions) {
-          stop = { code: 'action_limit', message: 'The configured load action budget was reached.' };
-          break;
-        }
-        const layout = adapter.layout;
-        const root = page.locator(layout.root).and(page.locator(`[${layout.postIdAttribute}="${target.id}"]`));
-        const button = root.locator(layout.thread).locator(layout.loadControl).filter({ visible: true });
-        try {
-          await button.click({ timeout: Math.ceil(remaining) });
-        } catch {
-          stop = { code: 'load_action_failed', message: 'The fixture load control could not be activated within the observation budget.' };
-          break;
-        }
-        actions++;
-      } else if (adapter && recognized && actions === 0) {
-        break; // A known fixture layout with no eligible loading control.
-      } else if (controls && performance.now() >= nextActionAt) {
-        if (actions >= maxActions) {
-          stop = actionLimit;
-          break;
-        }
-        const { next, diagnostics } = await controls.next(batch.collected);
-        const moved = blockedNavigation() ?? checkPage(page.url(), target, includeReplies, fixture, debug);
-        if (moved) return moved;
-        const scan = { phase: 'control_scan', ...diagnostics, eligibleAction: next?.kind ?? 'none' };
-        const scanSignature = JSON.stringify(scan);
-        if (scanSignature !== previousControls) {
-          debug?.('observation', scan);
-          if (progress !== debug) progress?.('observation', scan);
-          previousControls = scanSignature;
-        }
-        const timeLeft = deadline - performance.now();
-        if (next && !signal?.aborted && timeLeft > 0) {
-          const details = { phase: 'action', action: next.kind, actions: ++actions, maxActions };
-          debug?.('observation', details);
-          if (progress !== debug) progress?.('observation', details);
-          if (signal?.aborted) continue;
-          try {
-            await next.element.click({ timeout: Math.min(750, Math.ceil(timeLeft)) });
-          } catch {
-            const invalidAfterAction = blockedNavigation() ?? checkPage(page.url(), target, includeReplies, fixture, debug);
-            if (invalidAfterAction) return invalidAfterAction;
-            stop = { code: 'load_action_failed', message: 'The scoped comment control could not be activated safely.' };
-            continue;
-          }
-          // The last click may still have a response in flight.
-          nextActionAt = performance.now() + (actions === maxActions ? 2_000 : fixture ? 100 : 750);
-        }
-      }
-      // Still inspect the DOM after a click so a newly displayed gate takes priority over cancellation.
-      await delay(Math.min(fixture ? 25 : 250, Math.max(0, deadline - performance.now())), undefined, { signal })
-        .catch(error => { if (!signal?.aborted) throw error; });
-    }
-    if (!recognized) {
-      const issue = stop && stop.code !== 'observation_timeout' ? stop
-        : { code: 'unrecognized_layout', message: 'No supported comment thread with verifiable post identity was recognized.' };
-      return failure(null, includeReplies, issue.code, issue.message);
-    }
-    const invalid = blockedNavigation() ?? checkPage(page.url(), target, includeReplies, fixture, debug);
-    if (invalid) return invalid;
-    return batch.finish(target, stop);
+      return next ? {
+        action: { kind: next.kind, perform: timeout => next.element.click({ timeout: Math.min(750, timeout) }) },
+      } : {};
+    };
+  }
+  try {
+    return await collectFromProvider(provider, target, options, {
+      pollMs: fixture ? 25 : 250,
+      actionSettleMs: controls ? (fixture ? 100 : 750) : 0,
+    }, run?.signal, progress, debug);
   } finally {
     if (probe) {
       await probe.evaluate(handle => handle.stop()).catch(() => undefined);

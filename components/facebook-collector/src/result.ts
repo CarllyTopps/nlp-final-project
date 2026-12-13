@@ -1,4 +1,4 @@
-import type { CollectionResult, CommentKind, CoverageState, Issue, ObservedComment, PostTarget, Snapshot } from './contracts.ts';
+import type { CollectionResult, CommentKind, CommentObservation, CoverageState, Issue, ObservedComment, PostTarget } from './contracts.ts';
 
 export function emptyResult(target: PostTarget | null, includeReplies: boolean): CollectionResult {
   return {
@@ -24,7 +24,7 @@ export class CommentBatch {
   private skipped = { top_level: 0, reply: 0 };
   private limited = new Set<CommentKind>();
   private conflicts = new Set<CommentKind>();
-  private latest?: Snapshot;
+  private latest?: CommentObservation;
   private readonly maxRecords: number;
   private readonly includeReplies: boolean;
 
@@ -33,7 +33,7 @@ export class CommentBatch {
     this.includeReplies = includeReplies;
   }
 
-  observe(snapshot: Snapshot): void {
+  observe(snapshot: CommentObservation): void {
     this.latest = snapshot;
     this.skipped.top_level = Math.max(this.skipped.top_level, snapshot.skipped.top_level);
     this.skipped.reply = Math.max(this.skipped.reply, snapshot.skipped.reply);

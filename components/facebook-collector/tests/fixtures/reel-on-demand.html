@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Synthetic Reel thread</title>
+<main>
+  <article aria-label="Reel">
+    <a href="/reel/404">Reel permalink</a>
+    <button type="button" id="open-comments" aria-label="14 comments" aria-haspopup="dialog">14</button>
+  </article>
+</main>
+<script>
+  const opener = document.querySelector('#open-comments');
+  const comment = (id, text) => {
+    const article = document.createElement('article');
+    article.setAttribute('role', 'article');
+    article.setAttribute('aria-label', 'Comment by Synthetic');
+    const body = document.createElement('div');
+    body.dir = 'auto';
+    body.textContent = text;
+    const permalink = document.createElement('a');
+    permalink.href = '/reel/404?comment_id=' + id;
+    permalink.textContent = '1h';
+    article.append(body, permalink);
+    return article;
+  };
+  opener.addEventListener('click', () => {
+    const panel = document.createElement('section');
+    panel.setAttribute('role', 'dialog');
+    const load = document.createElement('button');
+    load.textContent = 'View more comments';
+    load.addEventListener('click', () => {
+      load.remove();
+      panel.append(comment(1, 'First'), comment(2, 'Next batch'));
+    });
+    panel.append(comment(1, 'First'), load);
+    document.body.append(panel);
+  }, { once: true });
+</script>
+</html>

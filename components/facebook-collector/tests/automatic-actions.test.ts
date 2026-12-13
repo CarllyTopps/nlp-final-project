@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { collectFixture } from '../src/runner.ts';
 import type { CollectionRun } from '../src/runner.ts';
 
@@ -8,6 +11,22 @@ const record = (id: number, text: string, parent?: number) => `<article role="ar
   <div dir="auto">${text}</div><a href="/reel/404?comment_id=${parent ?? id}${parent ? `&amp;reply_comment_id=${id}` : ''}">1h</a>
 </article>`;
 const gate = '<div role="dialog" aria-label="Log in to Facebook"><input type="password"></div>';
+
+test('the CLI collects two batches from a closed synthetic Reel using only the fixture URL', async () => {
+  const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+  const fixture = fileURLToPath(new URL('./fixtures/reel-on-demand.html', import.meta.url));
+  const { stdout, stderr } = await promisify(execFile)(process.execPath,
+    [cli, post, '--fixture', fixture, '--rendered-fixture', '--observation-ms', '1600', '--progress']);
+  const result = JSON.parse(stdout);
+  assert.deepEqual(result.comments.map((item: { text: string }) => item.text), ['First', 'Next batch']);
+  assert.equal(result.coverage.duplicatesSuppressed, 1);
+  assert.equal(result.status, 'partial');
+  const actions = stderr.split(/\r?\n/).flatMap(line => {
+    const fields = line.includes(' {') ? JSON.parse(line.slice(line.indexOf(' {') + 1)) : {};
+    return fields.phase === 'action' ? [fields.action] : [];
+  });
+  assert.deepEqual(actions, ['open_comments', 'load_comments']);
+});
 
 function fixture(afterLoad: string) {
   return `<main>

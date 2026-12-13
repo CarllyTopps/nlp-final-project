@@ -32,12 +32,15 @@ export interface ObservedComment {
 export type AccessSignal = 'login_route' | 'checkpoint_route' | 'http_401' | 'http_403' | 'http_429'
   | 'login_prompt' | 'restriction_notice' | 'rate_limit_notice' | 'ambiguous_password_field';
 
-export interface Snapshot {
-  state: 'recognized' | 'unrecognized_layout' | 'post_mismatch' | 'access_denied';
+export interface CommentObservation {
   records: ObservedComment[];
   skipped: Record<CommentKind, number>;
   top: CoverageState;
   replies: CoverageState;
+}
+
+export interface Snapshot extends CommentObservation {
+  state: 'recognized' | 'unrecognized_layout' | 'post_mismatch' | 'access_denied';
   canLoad: boolean;
   accessSignal?: AccessSignal;
   nonmodalPasswordBanner?: boolean;

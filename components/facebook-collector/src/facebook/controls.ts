@@ -8,7 +8,8 @@ export function findCommentControl({ target, includeReplies, acted }: {
   target: PostTarget; includeReplies: boolean; acted: Node[];
 }) {
   const landmark = 'main, [role="main"], article, [role="article"], [role="dialog"]';
-  const thread = '[aria-label="Comments" i]:is(section, [role="region"], [role="dialog"])';
+  const thread = '[aria-label="Comments" i]:is(section, [role="region"], dialog, [role="dialog"])';
+  const reelDialog = 'dialog[open], [role="dialog"]';
   const visible = (element: Element) => element.getClientRects().length > 0
     && getComputedStyle(element).visibility === 'visible' && !element.closest('[hidden], [inert], [aria-hidden="true"]');
   const expected = new URL(target.url);
@@ -33,7 +34,7 @@ export function findCommentControl({ target, includeReplies, acted }: {
     return [...expected.searchParams].every(([key, value]) =>
       url.searchParams.getAll(key).length === 1 && url.searchParams.get(key) === value);
   };
-  const modal = [...document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]')].filter(visible);
+  const modal = [...document.querySelectorAll(`${reelDialog}, [role="alertdialog"], [aria-modal="true"]`)].filter(visible);
   const strongestScope = (element: Element) => {
     for (let scope = element.closest(landmark); scope; scope = scope.parentElement?.closest(landmark) ?? null) {
       if (!scope.matches(thread) && !/^(comment|reply) by\s/i.test(scope.getAttribute('aria-label') ?? '')) return scope;
@@ -53,9 +54,11 @@ export function findCommentControl({ target, includeReplies, acted }: {
     if (verified !== undefined) return verified;
     let matched = false;
     for (const link of region.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-      if (!visible(link) || link.closest(thread) !== region || link.closest('[dir="auto"]')) continue;
+      if (!visible(link) || link.closest(`${thread}, ${reelDialog}`) !== region) continue;
       const article = link.closest('[role="article"][aria-label]');
       if (!article || !region.contains(article) || !/^(comment|reply) by\s/i.test(article.getAttribute('aria-label') ?? '')) continue;
+      const textBody = link.closest('[dir="auto"]');
+      if (textBody && textBody !== article && article.contains(textBody)) continue;
       const url = facebookLink(link);
       if (!url?.searchParams.has('comment_id')) continue;
       const ids = url.searchParams.getAll('comment_id');
@@ -79,7 +82,10 @@ export function findCommentControl({ target, includeReplies, acted }: {
       .map(id => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(' ');
     const name = (linkedLabel || element.getAttribute('aria-label')?.trim()
       || element.innerText.trim() || element.getAttribute('title') || '').trim().replace(/\s+/g, ' ');
-    const kind = /^(comment|comments|open comments|view comments|show comments)$/i.test(name) ? 'open_comments'
+    const hasCommentName = /^(comment|comments|open comments|view comments|show comments)$/i.test(name);
+    const hasReelCommentCount = target.surface === 'reel'
+      && /^(?:\d[\d,.]*[km]? comments?|comments? \(?\d[\d,.]*[km]?\)?)$/i.test(name);
+    const kind = hasCommentName || hasReelCommentCount ? 'open_comments'
       : /^(view|show|see|load) (more|previous) comments$/i.test(name) ? 'load_comments'
       : includeReplies && /^(view|show|see|load) (more replies|\d+ repl(?:y|ies)|replies)$/i.test(name) ? 'load_replies'
       : null;
@@ -93,10 +99,12 @@ export function findCommentControl({ target, includeReplies, acted }: {
       continue;
     }
     const scope = strongestScope(element);
-    const region = element.closest(thread);
     const postScope = scope ? postScopes.get(scope) : undefined;
-    const reelPanel = kind === 'load_comments' && target.surface === 'reel' && postScope === undefined
-      && scope && region && scope.contains(region) && hasSameReelComments(region);
+    const region = element.closest(thread);
+    const panel = region ?? element.closest(reelDialog);
+    const reelPanel = kind === 'load_comments' && target.surface === 'reel' && postScope !== false
+      && scope && panel && scope.contains(panel) && hasSameReelComments(panel)
+      && ![...postScopes].some(([ancestor, matches]) => !matches && ancestor.contains(panel));
     if (!scope || (postScope !== true && !reelPanel)) {
       diagnostics.missingPostScope++;
       continue;
@@ -111,7 +119,7 @@ export function findCommentControl({ target, includeReplies, acted }: {
     const hasPanel = kind === 'open_comments'
       ? !region && (opensNewDialog || (expanded === 'false'
         && controlled?.matches(thread) && scope.contains(controlled) && !visible(controlled)))
-      : region && scope.contains(region);
+      : reelPanel || (region && scope.contains(region));
     if (!hasPanel) {
       diagnostics.missingPanelEvidence++;
       continue;

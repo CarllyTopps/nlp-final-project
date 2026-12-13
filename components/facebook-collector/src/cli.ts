@@ -13,6 +13,7 @@ async function run(signal: AbortSignal): Promise<CollectionResult> {
     allowPositionals: true,
     options: {
       fixture: { type: 'string' },
+      'rendered-fixture': { type: 'boolean', default: false },
       live: { type: 'boolean', default: false },
       debug: { type: 'boolean', default: false },
       progress: { type: 'boolean', default: false },
@@ -26,6 +27,7 @@ async function run(signal: AbortSignal): Promise<CollectionResult> {
     },
   });
   if (positionals.length !== 1 || values.live === Boolean(values.fixture)
+      || (values['rendered-fixture'] && !values.fixture)
       || (!values.live && (values['authorized-post'] !== undefined || values.debug || values['persistent-profile'] || values['inspect-controls']))) {
     const result = emptyResult(null, values['include-replies']);
     result.issues.push({ code: 'invalid_arguments', message: 'Provide one Facebook post URL with either --fixture <local HTML> or --live --authorized-post <permalink>. Use --debug, --persistent-profile, and --inspect-controls only with --live.' });
@@ -54,7 +56,7 @@ async function run(signal: AbortSignal): Promise<CollectionResult> {
     result.issues.push({ code: 'fixture_unreadable', message: 'The local synthetic HTML file could not be read.' });
     return result;
   }
-  return collectFixture(positionals[0], html, options, 'synthetic', control);
+  return collectFixture(positionals[0], html, options, values['rendered-fixture'] ? 'rendered-actions' : 'synthetic', control);
 }
 
 if (process.argv.length === 3 && process.argv[2] === '--login') {

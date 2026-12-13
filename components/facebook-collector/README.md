@@ -23,6 +23,14 @@ npm run --silent collect -- "https://www.facebook.com/testpage/posts/101" --fixt
 
 Use only synthetic local HTML for `--fixture`. The supplied URL is validated and fulfilled inside an offline Chromium context. It is never fetched from Facebook. The CLI writes one JSON result. A complete or partial result exits with code 0, and a failed result exits with code 1.
 
+To exercise automatic opening and loading from the URL of a closed synthetic Reel:
+
+```powershell
+node src/cli.ts "https://www.facebook.com/reel/404" --fixture tests/fixtures/reel-on-demand.html --rendered-fixture --observation-ms 2500 --progress
+```
+
+The fixture starts with a count-labeled opener and creates the dialog on demand. The run should log `open_comments` and `load_comments`, collect two distinct comments across two observations, and report partial coverage. This verifies the local CLI workflow. A separate authorized live Reel run is still required.
+
 Replies are excluded by default. Set `--include-replies` to collect them, with parent references where available. Use `--observation-ms`, `--max-actions`, and `--max-records` to change the offline defaults of 15000, 5, and 100. Set `--max-actions 0` to inspect only the initially rendered content. The fixture runner reports unknown reported totals as null.
 
 ## Run on an authorized post

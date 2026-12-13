@@ -81,13 +81,20 @@ test('discards observed records if loading displays a gate or changes the target
   }
 });
 
-test('unscoped and ambiguous comment controls are ignored', async () => {
-  for (const html of [
-    fixture('').replace('href="/reel/404"', 'href="/reel/999"'),
-    fixture('').replace('>Permalink</a>', '>Permalink</a><a href="/reel/999">Other post</a>'),
-    fixture('').replace('<section id="thread"', '<button aria-label="Comments" aria-controls="thread" aria-expanded="false">Duplicate</button><section id="thread"'),
+test('control diagnostics distinguish unsupported, unscoped, and ambiguous openers without logging page content', async () => {
+  for (const [html, field, expected] of [
+    [fixture('').replace('href="/reel/404"', 'href="/reel/999"'), 'missingPostScope', 1],
+    [fixture('').replace('>Permalink</a>', '>Permalink</a><a href="/reel/999">Other post</a>'), 'missingPostScope', 1],
+    [fixture('').replace('<section id="thread"', '<button aria-label="Comments" aria-controls="thread" aria-expanded="false">Duplicate</button><section id="thread"'), 'ambiguous', true],
+    [fixture('').replace('aria-controls="thread"', 'aria-controls="unknown"'), 'missingPanelEvidence', 1],
+    [fixture('').replace('aria-label="Comments" aria-controls', 'aria-label="Synthetic unknown label" aria-controls'), 'openLabels', 0],
   ]) {
-    const result = await inspect(html);
+    const events: Record<string, string | number | boolean>[] = [];
+    const result = await inspect(String(html), false, 5, { progress: (_, fields) => events.push(fields) });
     assert.equal(result.issues[0].code, 'unrecognized_layout');
+    assert.ok(events.some(event => event.phase === 'control_scan' && event[String(field)] === expected
+      && event.eligibleAction === 'none'));
+    assert.equal(events.some(event => event.phase === 'action'), false);
+    assert.doesNotMatch(JSON.stringify(events), /404|999|Synthetic unknown label|Permalink/);
   }
 });

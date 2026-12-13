@@ -194,6 +194,7 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
   let stop: Issue | undefined;
   let previousDiagnostic = '';
   let previousProgress = '';
+  let previousControls = '';
   let nextActionAt = 0;
   const signal = run?.signal;
   const progress = run?.progress;
@@ -278,9 +279,16 @@ async function observePage(page: Page, target: PostTarget, options: CollectionOp
           stop = actionLimit;
           break;
         }
-        const next = await controls.next(batch.collected);
+        const { next, diagnostics } = await controls.next(batch.collected);
         const moved = blockedNavigation() ?? checkPage(page.url(), target, includeReplies, fixture, debug);
         if (moved) return moved;
+        const scan = { phase: 'control_scan', ...diagnostics, eligibleAction: next?.kind ?? 'none' };
+        const scanSignature = JSON.stringify(scan);
+        if (scanSignature !== previousControls) {
+          debug?.('observation', scan);
+          if (progress !== debug) progress?.('observation', scan);
+          previousControls = scanSignature;
+        }
         const timeLeft = deadline - performance.now();
         if (next && !signal?.aborted && timeLeft > 0) {
           const details = { phase: 'action', action: next.kind, actions: ++actions, maxActions };

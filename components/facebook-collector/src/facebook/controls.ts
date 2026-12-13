@@ -44,32 +44,53 @@ export function findCommentControl({ target, includeReplies, acted }: {
     if (url && scope) postScopes.set(scope, postScopes.get(scope) !== false && samePost(url));
   }
   const candidates: { kind: CommentAction; element: HTMLElement }[] = [];
+  const diagnostics = {
+    openLabels: 0, loadLabels: 0, replyLabels: 0, missingPostScope: 0,
+    missingPanelEvidence: 0, blockedOrDisabled: 0, ambiguous: false, alreadyTried: 0,
+  };
   for (const element of document.querySelectorAll<HTMLElement>('button, [role="button"]')) {
-    if (!visible(element) || element.closest('a, form, [role="alert"]')
-        || element.matches(':disabled, [aria-disabled="true"]') || modal.some(dialog => !dialog.contains(element))) continue;
+    if (!visible(element)) continue;
     const name = (element.getAttribute('aria-label') ?? element.innerText).trim().replace(/\s+/g, ' ');
-    const scope = strongestScope(element);
-    if (!scope || postScopes.get(scope) !== true) continue;
-    const region = element.closest(thread);
-    if (!region && element.matches('[aria-expanded="false"][aria-controls]')
-        && /^(comments|open comments|view comments|show comments)$/i.test(name)) {
-      const controlled = document.getElementById(element.getAttribute('aria-controls')!);
-      if (controlled?.matches(thread) && scope.contains(controlled) && !visible(controlled)) {
-        candidates.push({ kind: 'open_comments', element });
-      }
-    } else if (region && scope.contains(region)) {
-      if (/^(view|show|see|load) (more|previous) comments$/i.test(name)) {
-        candidates.push({ kind: 'load_comments', element });
-      } else if (includeReplies && /^(view|show|see|load) (more replies|\d+ repl(?:y|ies)|replies)$/i.test(name)) {
-        candidates.push({ kind: 'load_replies', element });
-      }
+    const kind = /^(comments|open comments|view comments|show comments)$/i.test(name) ? 'open_comments'
+      : /^(view|show|see|load) (more|previous) comments$/i.test(name) ? 'load_comments'
+      : includeReplies && /^(view|show|see|load) (more replies|\d+ repl(?:y|ies)|replies)$/i.test(name) ? 'load_replies'
+      : null;
+    if (!kind) continue;
+    if (kind === 'open_comments') diagnostics.openLabels++;
+    else if (kind === 'load_comments') diagnostics.loadLabels++;
+    else diagnostics.replyLabels++;
+    if (element.closest('a, form, [role="alert"]')
+        || element.matches(':disabled, [aria-disabled="true"]') || modal.some(dialog => !dialog.contains(element))) {
+      diagnostics.blockedOrDisabled++;
+      continue;
     }
+    const scope = strongestScope(element);
+    if (!scope || postScopes.get(scope) !== true) {
+      diagnostics.missingPostScope++;
+      continue;
+    }
+    const region = element.closest(thread);
+    const panelId = element.getAttribute('aria-controls');
+    const controlled = panelId ? document.getElementById(panelId) : null;
+    const hasPanel = kind === 'open_comments'
+      ? !region && element.getAttribute('aria-expanded') === 'false'
+        && controlled?.matches(thread) && scope.contains(controlled) && !visible(controlled)
+      : region && scope.contains(region);
+    if (!hasPanel) {
+      diagnostics.missingPanelEvidence++;
+      continue;
+    }
+    candidates.push({ kind, element });
   }
   for (const kind of ['open_comments', 'load_comments', 'load_replies'] as const) {
     const matches = candidates.filter(candidate => candidate.kind === kind);
-    if (matches.length > 1 && kind !== 'load_replies') return null;
+    if (matches.length > 1 && kind !== 'load_replies') {
+      diagnostics.ambiguous = true;
+      break;
+    }
     const next = matches.find(candidate => !acted.includes(candidate.element));
-    if (next) return next;
+    if (next) return { ...next, diagnostics };
+    diagnostics.alreadyTried += matches.length;
   }
-  return null;
+  return { kind: null, element: null, diagnostics };
 }

@@ -23,12 +23,12 @@ export class PlaywrightCommentControls {
       target: this.target, includeReplies: this.includeReplies, acted: this.acted,
     });
     try {
-      const kind = await plan.evaluate(value => value?.kind);
-      if (!kind) return null;
+      const { kind, diagnostics } = await plan.evaluate(value => ({ kind: value.kind, diagnostics: value.diagnostics }));
+      if (!kind) return { diagnostics, next: null };
       const element = (await plan.getProperty('element')).asElement();
-      if (!element) return null;
+      if (!element) return { diagnostics, next: null };
       this.acted.push(element);
-      return { kind, element };
+      return { diagnostics, next: { kind, element } };
     } finally {
       await plan.dispose();
     }

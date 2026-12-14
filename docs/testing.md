@@ -1,6 +1,6 @@
 # Testing guidelines
 
-**Status: Proposed strategy.** Select test runners and enforcement after approving the implementation stack.
+**Status:** Preserve the standalone and harness suites. For native collection test the built MV3 package against intercepted synthetic pages, including automatic opening, incremental loading, permissions, same-document changes, navigation denial, cancellation, recovery and counts. Record time to first observation and terminal result, including failures. Keep synthetic timing separate from authorized live comparisons. See [ADR 0005](decisions/0005-native-collection.md).
 
 | Level | What to verify |
 | --- | --- |
@@ -11,4 +11,10 @@
 | End to end | Run a synthetic post through analysis and display. Run a separate authorized live smoke test once the permitted target is agreed. |
 | Research | Check split integrity and label provenance. Use macro-F1 and actionable precision and recall as proposed metrics alongside a confusion matrix. Explain uncertainty for small slices. |
 
-Use deterministic synthetic fixtures by default. Live tests should be opt-in and kept separate from routine checks. For this documentation phase, verify paths, links, status labels, and preservation of tracked files.
+Use deterministic synthetic fixtures by default. Live tests are opt-in and stay separate from routine checks.
+
+## Continuous integration
+
+The [CI workflow](../.github/workflows/ci.yml) runs on branch pushes and pull requests targeting `main`. A fresh Windows runner installs both npm lockfiles and their shared Playwright Chromium version. It runs both TypeScript checks, then the standalone collector regressions, native app build and tests, and legacy harness build and tests. The native suite includes analysis contracts, synthetic demos, Comment Explorer, and full-page workspace checks.
+
+Browser checks use disposable profiles and intercepted fixtures. They leave authenticated Facebook behavior and installed Chrome permission prompts to separate authorized checks. Add a separate job when the NLP engine has its own approved runtime and test dependencies.

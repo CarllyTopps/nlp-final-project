@@ -1,6 +1,6 @@
 # CivicLens interface specification
 
-**Status: Proposed for review.** The [product specification](requirements.md) owns product scope and result semantics. This document owns layout, navigation, responsive behavior, and the optional handoff between extension views. It does not approve UI styling, a framework, a storage mechanism, or a full-page MVP commitment.
+**Status: Side-panel and optional full-page view implemented (Phases 1–5).** Paste a post link and click **Analyze**. The visible authorization notice applies to the entered URL, resolved destination and selected scope. Request site permission when necessary. Default to background operation with automatic limits. Foreground troubleshooting and custom limits require deliberate opt-in under Advanced settings. Show provisional counts during collection and withhold text until validation. Show explicit terminal reasons and unknown coverage. Live runs collect text only and keep results free of simulated labels. Synthetic demonstration mode carries a persistent demo indicator. **Open in full view** shares the same session in a packaged extension tab without recollecting. See [ADR 0006](decisions/0006-extension-interface.md).
 
 ## Direction from the brief
 
@@ -52,4 +52,4 @@ Keep full post text, collection methodology and limits, detailed charts, and met
 - With a long Comments list and a long Topics list, confirm that keyboard navigation, disclosure focus, and reachability of the primary tabs still work. Compare empty, failed, partial, and simulated runs.
 - If the full-page tab is approved, verify that opening it shows the same run, counts, evidence, and context without a new collection or model request. Check behavior after clearing and after session expiry.
 
-**Open:** Whether the full-page view belongs in the pilot, the supported viewport and zoom targets, the exact visual treatment, and the state source, size limits, and retention for a full-view handoff.
+**Open:** Viewport and zoom acceptance thresholds, final styling, and the timing of the optional full-page view.

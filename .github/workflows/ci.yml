@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-components:
+    name: Collector and Chrome extension
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.11.1'
+          cache: npm
+          cache-dependency-path: |
+            components/facebook-collector/package-lock.json
+            components/chrome-extension/package-lock.json
+
+      - name: Install collector dependencies
+        working-directory: components/facebook-collector
+        run: npm ci
+
+      - name: Install extension dependencies
+        working-directory: components/chrome-extension
+        run: npm ci
+
+      - name: Type-check collector
+        working-directory: components/facebook-collector
+        run: npm run typecheck
+
+      - name: Type-check extension
+        working-directory: components/chrome-extension
+        run: npm run typecheck
+
+      # Both lockfiles use the same Playwright release. Install its browser once.
+      - name: Install Playwright Chromium
+        working-directory: components/chrome-extension
+        run: npm exec -- playwright install chromium
+
+      - name: Run standalone collector regressions
+        working-directory: components/facebook-collector
+        run: npm test
+
+      - name: Build and test the native MV3 app
+        working-directory: components/chrome-extension
+        run: npm run test:app
+
+      - name: Build and test the legacy snapshot harness
+        working-directory: components/chrome-extension
+        run: npm test

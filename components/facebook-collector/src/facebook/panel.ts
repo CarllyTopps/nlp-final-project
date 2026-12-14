@@ -1,7 +1,10 @@
 import type { PostTarget } from '../contracts.ts';
 
 // Keep the panel, pinned thread key and action history inside the document.
-export function createPanelSession({ target, includeReplies }: { target: PostTarget; includeReplies: boolean }) {
+export function createPanelSession({ target, includeReplies, album }: {
+  target: PostTarget; includeReplies: boolean;
+  album?: { matches(region: Element, url: URL): boolean };
+}) {
   const expected = new URL(target.url);
   const groupPath = /^\/groups\/([\w.]+)\/(?:permalink|posts)\/(\d+)\/?$/;
   const group = expected.pathname.match(groupPath);
@@ -64,8 +67,8 @@ export function createPanelSession({ target, includeReplies }: { target: PostTar
             && inView(opened.button) && opened.button.getAttribute('aria-expanded') === 'true'
             && [...region.querySelectorAll('h1,h2,h3,[role="heading"]')].some(h => visible(h) && h.textContent?.trim() === 'Comments');
           if (!sameGroup && !samePhoto && !sameReel) return pinned ? 'mismatch' : null;
-        } else if (!direct) return 'mismatch';
-        const key = match ? match[1] + '/' + match[2] : target.url;
+        } else if (!direct && !album?.matches(region, u)) return 'mismatch';
+        const key = match ? match[1] + '/' + match[2] : direct ? target.url : path;
         if ((pinned && pinned !== key) || (thread && thread !== key) || (root && root !== region)) return 'mismatch';
         thread = key;
         root = region;

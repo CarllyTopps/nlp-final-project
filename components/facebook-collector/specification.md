@@ -1,6 +1,6 @@
 # Browser-based Facebook collector
 
-**Status:** The standalone fixture and browser paths are implemented. Each live validation run requires authorized scope. Production deployment and changes to the NLP engine or Chrome interface require separate approval.
+**Status:** Standalone runner implemented. Browser-native provider approved for extension integration. Maximize eligible coverage within authorization, verified thread identity and configured limits. Direct links first, verified share support required for the final MVP. See [ADR 0007](../../docs/decisions/0007-extension-navigation.md).
 
 ## Scope
 
@@ -81,4 +81,4 @@ The reader preserves literal text and line breaks and accepts Unicode emoji in i
 
 ## Open live decisions
 
-For each new live test, confirm the permitted permalink, locale, operator interaction, and what evidence may be retained. Decide the extension's pasted-URL permission and navigation flow separately. The offline runner only serves synthetic HTML locally and never makes a Facebook request.
+For each new live test confirm the source, operator actions, browser, locale and permitted evidence. Verify native operation independently of standalone results.

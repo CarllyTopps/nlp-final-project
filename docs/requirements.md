@@ -1,6 +1,6 @@
 # CivicLens — Citizen Feedback Intelligence
 
-**Status:** Product specification draft for team approval. Confirmed direction comes from the product brief. Proposed MVP behavior, future features, and open decisions are identified below. Approval of this document is separate from approval of the research protocol, Facebook access, and runtime design.
+**Status:** Extension plan approved for staged development. The roadmap distinguishes Phase 1 from the final MVP. Research definitions, deployment and source-specific permission remain separate decisions.
 
 ## Confirmed product direction
 
@@ -13,13 +13,14 @@ CivicLens is a Chrome extension for Philippine government personnel reviewing Fi
 | R3 | Users can paste a Facebook post URL, initiate analysis, and review classifications, topics, collection coverage, and relevant statistics in Chrome. Analysis from the current tab is an optional entry point. |
 | R4 | The engine, collector, and extension remain independently developable and testable through [shared contracts](../contracts/README.md). |
 | R5 | The interface must communicate when there are too few actionable suggestions to produce meaningful topics. |
-| R6 | This phase specifies the product. Implementation starts after the specifications are approved. |
+| R6 | Direct permalinks and supported Facebook share links are required. Retrieve as many eligible records as the authorized scope, available controls and configured budgets allow. Report remaining gaps. |
+| R7 | Analyze starts collection in a temporary inactive tab. No automatic focus switch or foreground fallback. Clean up the collection tab on termination. Keep automatic limits and offer explicit advanced overrides. |
 
 The initial operating scenario is a staff member reviewing feedback on one post, such as a public infrastructure announcement, to find specific requests that merit reading. Citizen-level scoring, automatic replies or assignments, and claims about all constituents are outside the proposed MVP.
 
-## Proposed MVP
+## Approved extension scope and proposed research behavior
 
-**One authorized Facebook post per run.** Use top-level comments for the pilot to match the current research corpus. Replies, bulk analysis, scheduled monitoring, and cross-post trend analysis require separate scope decisions. The official Graph API previously returned comments on the team-managed Test Page. A public DOH post request with the test app returned missing permissions. Do not infer permission from public visibility. Before committing to live agency access, prove retrieval with the proposed account, Page, and post type. A synthetic demonstration can show the interface but is not evidence of live retrieval. [Meta Page Public Content Access](https://developers.facebook.com/documentation/development/features-reference/page-public-content-access)
+**One authorized Facebook post per run.** Support optional reply collection and preserve relationships. Analysis defaults to top-level only. Configure reply analysis independently once the research protocol permits it. Direct links may ship first for testing. The final MVP includes verified share resolution. Public visibility and an authenticated session alone do not authorize automation. See the [navigation decision](decisions/0007-extension-navigation.md).
 
 ### Primary user flow
 
@@ -100,8 +101,8 @@ Bookmarks, analysis history, and report export are valuable once staff need to r
 | Decision | What the team needs to settle |
 | --- | --- |
 | Pilot target and permission | Managed Test Page, cooperating agency, or unrelated Pages with Meta approval. Which post formats and comment types qualify? |
-| MVP and UI | Approve the URL-first scope and three primary views. Decide whether the optional full-page view, current-tab input, bookmarking, or report export is essential for the demo. Confirm interface languages and accessibility targets. See [interface review checks](interface.md#proposed-review-checks). |
-| Access and runtime | Select the audience and enrollment approach. Decide what runs in Chrome or a service, whether login is needed, and who operates the deployment. See [ADR 0002](decisions/0002-runtime-placement.md). |
+| MVP and UI | Side panel and three primary views approved in stages. Full page, current-tab input, bookmarking and exports are deferred. Confirm languages and accessibility targets. |
+| Access and runtime | Chrome owns collection. Decide audience, enrollment, inference placement and deployment ownership. |
 | Data handling | Approve fields, redaction, storage location, retention, deletion, export, and whether any live data may be reused for research. |
 | Classification quality | Approve labeling boundaries, independent review, acceptance metrics and thresholds, uncertainty policy, and treatment of unsupported languages. |
 | Topic quality | Approve eligibility thresholds, grouping method, topic assignment rules, example selection, and quality review criteria. |

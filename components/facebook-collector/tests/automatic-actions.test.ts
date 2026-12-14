@@ -58,10 +58,13 @@ test('opens the Reel thread, accumulates incremental records, and enables replie
   for (const includeReplies of [false, true]) {
     const actions: string[] = [];
     const counts: number[] = [];
-    const result = await inspect(html, includeReplies, 5, { progress: (_, fields) => {
-      if (typeof fields.action === 'string') actions.push(fields.action);
-      if (typeof fields.collected === 'number') counts.push(fields.collected);
-    } });
+    // This verifies the action sequence, not the observation deadline.
+    const result = await collectFixture(post, html, { observationMs: 6000, includeReplies }, 'rendered-actions', {
+      progress: (_, fields) => {
+        if (typeof fields.action === 'string') actions.push(fields.action);
+        if (typeof fields.collected === 'number') counts.push(fields.collected);
+      },
+    });
     assert.deepEqual(actions, includeReplies ? ['open_comments', 'load_comments', 'load_replies'] : ['open_comments', 'load_comments']);
     assert.ok(counts.includes(1));
     assert.deepEqual(result.comments.map(record => record.text), includeReplies ? ['First', 'Second', 'A reply'] : ['First', 'Second']);

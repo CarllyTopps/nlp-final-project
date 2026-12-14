@@ -7,7 +7,58 @@ Owns the browser experience for starting post analysis and reviewing classificat
 
 Use synthetic responses from the [shared contracts](../../contracts/README.md) to work independently of collection and model training. The combination of browser permissions, transport, and deployment depends on the approved runtime design. The extension must keep service credentials out of its package.
 
-Review the [interface specification](../../docs/interface.md) for side panel states, navigation, accessibility, and the proposed full-page handoff. The [product specification](../../docs/requirements.md#proposed-mvp) defines MVP scope.
+Review the [interface specification](../../docs/interface.md) and [approved phase plan](../../docs/roadmap.md). The [product specification](../../docs/requirements.md#approved-extension-scope-and-proposed-research-behavior) defines MVP scope.
+
+## Native collector app
+
+The standalone popup harness below stays available. Build the new application from this directory with Node 24+.
+
+```powershell
+npm ci
+npm run typecheck
+npm run build:app
+```
+
+1. In Chrome 120+ open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select **dist-app**. The separate **dist** directory is the snapshot harness. After rebuilding use Reload on the correct card.
+2. Open CivicLens from the toolbar in the Chrome profile where you normally access the authorized source. Paste an HTTPS Facebook post permalink or a standard www.facebook.com/share/p/, /share/r/, or /share/v/ link. The app also accepts the bare facebook.com host and strips a single mibextid decoration. Approve a share only when authorization includes the Facebook-assigned underlying post.
+3. Choose **Include replies** only when authorized. Leave **Advanced settings** closed for automatic background collection. The app seeks an initial thread for up to 20 seconds after startup or opening. Once recognized it follows verified controls until a stall, cancellation, failure or safety ceiling (300 seconds, 500 actions or 2,000 records). These are development ceilings, independent of any displayed total. Select custom limits to override these budgets downward or use zero actions for observation only.
+4. Click **Analyze** to confirm permission to collect from this URL and its destination, including automatic loading. Grant Chrome access if prompted. The new tab uses this profile's existing browser session and stays inactive by default. Only select foreground troubleshooting explicitly. If Facebook requires authentication, sign in through Facebook separately before retrying.
+5. Watch counts and elapsed time, cancel if needed, or reopen the panel for the same run. Once finished, review the **Overview** dashboard (status, coverage caveats, collection counts, honest NLP unavailability, and collapsible **Collection details**), switch to **Comments** to search text or references, filter by top-level or replies, expand long comments, and follow reply-to-parent links across large batches, or open **Topics** for NLP readiness status. Use **Change post** (with session-clear confirmation) or **Clear results** to analyze another post. Results stay in trusted extension session storage until cleared, revoked or the session ends. Live Facebook runs perform no NLP analysis and never receive simulated labels or topics.
+
+In **Comments**, use **Show next** to reveal the next group of records in a large batch.
+
+### Synthetic demonstration mode (Phase 4)
+
+From the idle side panel, expand **Synthetic demonstration mode** to preview the full analysis interface (**Overview** statistics and proportional charts, **Comments** classification badges and filters, and **Topics** groups with keywords, supporting comments, and unassigned suggestions) using predetermined synthetic Filipino, English, and Taglish fixtures.
+
+- Six synthetic scenarios exercise full analysis (with partial collection and an optional reply-analysis scope toggle), zero actionable suggestions, insufficient suggestions for topic modeling, topic modeling failure (preserving classifications), classification failure (with retry and zero fabricated counts), and NLP unavailable.
+- A persistent **Synthetic demo** banner remains visible across all tabs. The mock provider only labels the in-memory batch registered for the selected fixture. Demo sessions stay in memory and do not overwrite live `chrome.storage.session` runs.
+
+### Optional full-page analysis view (Phase 5)
+
+From any completed result in the side panel (live collection or synthetic demo), click **Open in full view** to open `index.html?view=full` in a regular Chrome tab.
+
+- Shares the exact active session via trusted `chrome.storage.session` (never placing comment text or post payloads in the URL) and never repeats Facebook collection.
+- Carries forward the active tab, search query, and filters into a wide split-pane workspace (two-column **Overview**, sticky filter rail in **Comments**, and split topic list + supporting comments in **Topics**).
+- Pins the opened run ID so clearing or replacing the session shows an explicit **Session unavailable** or **A newer session is active** notice rather than silently swapping posts.
+
+### Diagnostics and safety
+
+- Shares alone request optional `webRequest` permission. The worker checks one credential-free redirect without following it, then starts a separate guarded navigation to the verified permalink. If verification fails, supply the direct permalink. Resolution is bounded to ten seconds and included in elapsed time.
+- The approved tab opens at a canonical www.facebook.com permalink. The worker uses a temporary pair of declarative network rules for that tab's main document. Redirects, including benign alternate routes, can fail closed. The reader checks the navigation response, DOM access signals and thread identity. For numeric album photo links (`set=a.…`), the reader can perform a single non-navigating focus/hover check on the sidebar timestamp to verify a matching same-owner post permalink before accepting comments. A changed target, access gate or unverifiable batch invalidates records.
+- The `alarms` permission provides a deadline if Chrome freezes a tab or suspends the worker, and reopening the side panel reconciles active runs against the tab and document state. Navigation allows 15 seconds and the content run has a separate observation budget with a five-second handoff allowance. An interrupted document cannot resume. Retry in foreground after a timeout. Never retry through a restriction.
+- A recognized thread returns partial coverage. A stall or an action cap cannot establish a complete or empty thread. The payload guard rejects results above two million serialized UTF-16 code units rather than clipping comment bodies. Reduce the record limit on storage errors.
+- First observation is the time from worker start of the run to receipt of the first positive count. Elapsed time ends at finalization. Permissions, manual input and cleanup are outside that interval. See the [native evaluation](native-evaluation.md) for evidence and limitations.
+
+### Offline application checks
+
+```powershell
+npx playwright install chromium
+npm run test:app
+npm test
+```
+
+The native test drives the bundled panel page as an extension tab in disposable Chromium, declares the intercepted origin on the temporary test copy, and serves local fixtures offline. It never clicks controls in the target. The final command independently builds and tests the legacy harness. Exercise toolbar behavior and the optional permission prompt separately in installed Chrome.
 
 ## Collector test harness
 

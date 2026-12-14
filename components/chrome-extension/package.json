@@ -2,17 +2,29 @@
   "name": "civiclens-collector-harness",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "build": "node build.mjs",
+    "build:app": "node build-app.mjs",
+    "test:app": "npm run build:app && node --test tests/native*.test.ts",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test tests/harness.test.ts"
   },
   "devDependencies": {
     "@types/chrome": "^0.1.0",
     "@types/node": "24.19.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "esbuild": "^0.27.0",
     "playwright": "1.66.0",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "vite": "8.4.2"
+  },
+  "dependencies": {
+    "lucide-react": "1.91.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

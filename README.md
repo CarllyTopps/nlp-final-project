@@ -16,6 +16,6 @@ The project studies actionable suggestions and requests in Filipino-English gove
 | [tests](tests/README.md) | Cross-component checks and synthetic fixtures |
 | [docs](docs/README.md) | Requirements, architecture, decisions, and roadmap |
 
-The [standalone collector](components/facebook-collector/README.md) and [Chrome test harness](components/chrome-extension/README.md#collector-test-harness) are implemented. The [standalone evaluation](components/facebook-collector/retrieval-evaluation.md) documents partial collection on selected authorized posts. The full extension and NLP runtime remain proposals.
+The [standalone collector](components/facebook-collector/README.md), [native Chrome collector](components/chrome-extension/README.md#native-collector-app) and separate [snapshot harness](components/chrome-extension/README.md#collector-test-harness) are available. See [native evaluation](components/chrome-extension/native-evaluation.md) for partial collection results and remaining verification. Model training and deployment remain separate decisions.
 
 Start with the [documentation index](docs/README.md), [contributor instructions](AGENTS.md) and [product specification](docs/requirements.md). The [dataset repository](https://github.com/edisonmalasan/nlp-data) provides the labeled research data and its provenance.

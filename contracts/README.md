@@ -1,6 +1,6 @@
 # Shared data contracts and integration
 
-**Status: Proposed.** The names below describe meanings for review. Field spelling, wire format, routes, schema tooling, and version compatibility rules require approval.
+**Status:** Collection v1, the native extension handoff (Phases 1–3), and the Phase 4 analysis provider contract for synthetic demonstration are implemented. Live NLP model integration and training details remain subject to research review.
 
 | Interface | Producer → consumer | Draft minimum |
 | --- | --- | --- |
@@ -19,6 +19,13 @@
 - Report distinct collected and analyzed counts. Actionable plus other equals analyzed. The actionable percentage uses analyzed as its denominator and is unavailable when analyzed is zero. Distinguish topic unavailability due to insufficient input from a topic analysis failure.
 - Collection failures and prediction failures should be distinguishable at the extension. Error diagnostics must keep credentials and raw responses out of user-facing messages.
 
-Before implementation, agree on identifiers, ordering, duplicates, scope, timeouts, limits, partial success, model and contract versioning, and fields that can be logged. Each producing component should supply a synthetic example and each consuming component should validate it. See the [product behavior](../docs/requirements.md#proposed-analysis-behavior), [testing](../docs/testing.md), and [security](../docs/security.md).
+## Extension handoff
 
-The [collector JSON proposal](../components/facebook-collector/specification.md#json-handoff-proposal) details the draft comment batch and coverage fields. It still requires approval.
+- Analyze confirms the submitted URL and its authorized scope. The worker checks the exact submitted URL against the confirmation. Default to an inactive tab with automatic budgets. A foreground troubleshooting run and custom budgets are explicit per-run options. Zero actions means observation only. Bound navigation separately. Share inputs require verified resolution before collection.
+- Associate progress, cancel and finish with a unique run, tab and top-level document. Progress carries provisional counts and action names. Clear and cancellation are distinct. A safe cancellation can retain partial records. Discard on access or target violations. Record elapsed milliseconds to the first nonempty observation (null if absent) and termination, action count and foreground or background mode. Share runs include resolutionMs in the extension envelope and use the canonical destination as postRef. Failure before navigation returns a safe issue without creating a tab.
+- Validate the [v1 result](../components/facebook-collector/src/contracts.ts) before exposing text. Match canonical target, version, scope, unique references, parent links, status and coverage counts. The run envelope carries lifecycle state separately from the v1 result.
+- The [analysis provider contract](../components/chrome-extension/app/analysis-contract.ts) defines `AnalysisRequest`, `AnalysisResult`, `AnalysisProvider`, and `validateAnalysisResult`. Analysis requests select `includeRepliesInAnalysis` independently of collection (default off pending research approval). Only permitted records are classified, retaining batch references without relabeling excluded replies as top-level. Counts strictly reconcile (`actionable + other = analyzed`, `analyzed + excludedByScope + unprocessed = collected`, finite `actionableRate = actionable / analyzed` or `null` when `analyzed === 0`). Malformed payloads, non-finite rates, and inconsistent confidence capability flags (`confidenceCalibrated` without `supportsConfidence`) fail validation cleanly. Topics derive exclusively from actionable suggestions and list unassigned actionable references separately. Demo responses from [mock-analysis.ts](../components/chrome-extension/app/mock-analysis.ts) are keyed strictly to registered synthetic fixtures and rejected if attached to live Facebook records. Optional full-page view handoff stores only UI filter/tab state (`ViewHandoff`) in `chrome.storage.session` without placing comment text or post payloads in URLs.
+
+Model providers can use the v1 request/result boundary with a validated collection batch and omit `fixtureId`. Demo requests must use the in-memory batch registered for their fixture. The validator checks comment shape and unique references before reconciling a response, and a complete result requires a provider source. The model, inference transport and research policy remain open.
+
+See the [collector JSON semantics](../components/facebook-collector/specification.md#json-handoff-proposal) for scope, exclusions and coverage.

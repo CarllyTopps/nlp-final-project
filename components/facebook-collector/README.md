@@ -9,6 +9,8 @@ Test extraction and validation with synthetic source responses before any approv
 
 The standalone collector has offline fixtures and opt-in live modes. The experimental [linked panel mode](#test-share-links-and-group-threads) returned partial results on six approved URLs. See the [live comparison and source review](retrieval-evaluation.md), [technical specification](specification.md) and [acceptance matrix](proof-of-concept-plan.md).
 
+The [native browser provider](src/browser-provider.ts) reuses this component's coordinator, access checks, DOM reader and panel operations in an existing document. Its host grants each interaction and manages the tab. See the [Chrome application](../chrome-extension/README.md#native-collector-app) for its distinct build, authorization and testing steps. The following commands use the standalone runner.
+
 ## Run the offline proof
 
 From this component directory, using Node.js 24 or later:
@@ -73,7 +75,7 @@ node src/cli.ts "$post" --live --authorized-post "$post" --persistent-profile --
 
 Leave the browser alone. Append `--include-replies` to expand eligible replies. They share the record and action budgets with top-level comments. Progress reports the resolved route type, actions and cumulative counts. Standard output includes actual comment text. Keep it private. Add `--debug` for manual inspection after collection, or remove `--linked-panel` to compare a supported direct permalink with the original mode. Manual control inspection is a separate mode.
 
-Use clean `https://www.facebook.com/share/p/…/` or `/share/v/…/` inputs without tracking parameters. A single credential-free HTTP redirect must lead to a supported Facebook post. `unresolved_share` indicates failed resolution, an unsupported destination or a redirect chain. Group routes accept `/groups/{owner}/permalink/{postId}/` and `/groups/{owner}/posts/{postId}/`. Group photos require both `set=gm.{postId}` and numeric `idorvanity` when supplying that context. See the [evidence and limitations](retrieval-evaluation.md) before relying on a result.
+Use clean `https://www.facebook.com/share/p/…/`, `/share/r/…/`, or `/share/v/…/` inputs without tracking parameters. A single credential-free HTTP redirect must lead to a supported Facebook post. `unresolved_share` indicates failed resolution, an unsupported destination or a redirect chain. Group routes accept `/groups/{owner}/permalink/{postId}/` and `/groups/{owner}/posts/{postId}/`. Group photos require both `set=gm.{postId}` and numeric `idorvanity` when supplying that context. See the [evidence and limitations](retrieval-evaluation.md) before relying on a result.
 
 Numeric album photo URLs with `set=a.{albumId}` retain their context. They can still fail thread verification if Facebook links the comments to an unrelated or unverified post ID. Watch inputs may use Reel comment permalinks with the exact same video ID.
 

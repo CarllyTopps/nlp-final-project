@@ -22,6 +22,13 @@ These instructions govern the repository. Start with the [documentation index](d
 - Treat draft designs as proposals. Escalate conflicts with approved specs and record unresolved decisions before implementing behavior that depends on them.
 - Follow the [security and data handling guidelines](docs/security.md). Review the staged diff before committing and confirm the push result afterward.
 
+## CI and testing
+
+- Maintain relevant [CI workflows](.github/workflows/) when changing a component or its tests, dependencies, or build process.
+- Verify CI results for the pushed commit. Investigate and resolve failed required checks before declaring a task complete or merge-ready.
+- Never bypass, disable, or weaken tests merely to obtain passing results. Never merge changes with failed required checks.
+- Report local verification and CI verification separately.
+
 ## Commit messages
 
 All coding agents must use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for every future commit in this repository. Use `<type>(<scope>): <description>` for the summary.

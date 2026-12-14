@@ -133,7 +133,7 @@ test('Phase 3 Comment Explorer handles 500 comments, search, filters, expansion,
       assert.equal(await panel.locator('article').count(), 40);
       await panel.getByRole('button', { name: /Show next 40 \(460 remaining\)/ }).click();
       const afterLoadMore = await panel.locator('article').count();
-      assert.ok(afterLoadMore >= 80 && afterLoadMore < 500, `Expected chunked growth between 80 and 499, got ${afterLoadMore}`);
+      assert.equal(afterLoadMore, 80);
 
       // Expandable long comment c1 — expansion state and scroll/window persist across tab switches.
       const c1 = panel.locator('#comment-c1');

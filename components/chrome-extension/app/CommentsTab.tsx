@@ -1,4 +1,4 @@
-import React, { memo, useDeferredValue, useEffect, useMemo, useRef } from 'react';
+import React, { memo, useDeferredValue, useEffect, useMemo } from 'react';
 import { CornerDownRight, Search, Tag, X } from 'lucide-react';
 import type { CommentRecord } from '../../facebook-collector/src/contracts.ts';
 import type {
@@ -128,7 +128,6 @@ export function CommentsTab({
   visibleCount,
   highlightedRef,
   pendingJumpRef,
-  scrollRootRef,
   isFullView,
   onQueryChange,
   onKindChange,
@@ -153,7 +152,6 @@ export function CommentsTab({
   visibleCount: number;
   highlightedRef: string | null;
   pendingJumpRef: string | null;
-  scrollRootRef: React.RefObject<HTMLDivElement | null>;
   isFullView: boolean;
   onQueryChange: (next: string) => void;
   onKindChange: (next: KindFilter) => void;
@@ -173,24 +171,6 @@ export function CommentsTab({
     () => filterIndexedComments(index, deferredQuery, kind, labelFilter, classifications, topicRefs),
     [index, deferredQuery, kind, labelFilter, classifications, topicRefs],
   );
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const sentinel = sentinelRef.current;
-    if (!sentinel || visibleCount >= filtered.length) return;
-    if (typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries.some(entry => entry.isIntersecting)) {
-          onVisibleCountChange(prev => Math.min(filtered.length, prev + CHUNK_SIZE));
-        }
-      },
-      { root: scrollRootRef.current, rootMargin: '220px 0px' },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [visibleCount, filtered.length, scrollRootRef, onVisibleCountChange]);
-
   useEffect(() => {
     if (!pendingJumpRef) return;
     const targetIdx = filtered.findIndex(item => item.comment.commentRef === pendingJumpRef);
@@ -389,7 +369,7 @@ export function CommentsTab({
             />
           ))}
           {remaining > 0 && (
-            <div ref={sentinelRef} className={styles.loadMoreWrap}>
+            <div className={styles.loadMoreWrap}>
               <button
                 type="button"
                 className={styles.secondaryBtn}

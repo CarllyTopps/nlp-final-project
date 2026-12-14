@@ -524,7 +524,6 @@ function App() {
                 visibleCount={visibleCount}
                 highlightedRef={highlightedRef}
                 pendingJumpRef={pendingJumpRef}
-                scrollRootRef={scrollAreaRef}
                 isFullView={isFullView}
                 onQueryChange={setQuery}
                 onKindChange={setKind}

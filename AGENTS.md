@@ -22,6 +22,19 @@ These instructions govern the repository. Start with the [documentation index](d
 - Treat draft designs as proposals. Escalate conflicts with approved specs and record unresolved decisions before implementing behavior that depends on them.
 - Follow the [security and data handling guidelines](docs/security.md). Review the staged diff before committing and confirm the push result afterward.
 
+## Commit messages
+
+All coding agents must use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for every future commit in this repository. Use `<type>(<scope>): <description>` for the summary.
+
+- Supported types are `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, and `revert`.
+- Recommended scopes are `collector`, `extension`, `ui`, `nlp`, `dataset`, `classifier`, `topics`, `contracts`, `security`, and `repo`.
+- Write concise, descriptive, imperative summaries. Use lowercase after the prefix where appropriate.
+- Prefer atomic commits that each represent one logical change. Separate unrelated features, fixes, tests, and documentation into distinct commits when practical.
+- Include a commit body when additional technical context is necessary. Separate it from the summary with a blank line.
+- For backward-incompatible changes, add a `BREAKING CHANGE: <description>` footer after a blank line and explain what breaks.
+- Continue to follow the existing branch naming, testing, commit, and push requirements.
+- Never rewrite existing commit history, amend previously pushed commits, or force-push branches.
+
 ## Branch names
 
 Use a descriptive lowercase kebab-case name after the prefix, such as `feat/fb-comments-scraper`. Use the branch for its existing scope when appropriate. Create a new branch for a distinct change and avoid agent-specific prefixes such as `codex/`.

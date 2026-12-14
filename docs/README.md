@@ -2,6 +2,8 @@
 
 | Document | When to read it |
 | --- | --- |
+| [Project instructions](../AGENTS.md) | Check shared authority, evidence standards, data protection and Git publication rules |
+| [Research and Development coordination](governance.md) | Find team responsibilities, worktree boundaries, single-writer assignments and the handoff template |
 | [CivicLens product specification](requirements.md) | Review confirmed scope, proposed MVP and acceptance checks, future features, and open decisions |
 | [Interface specification](interface.md) | Review the compact side panel, responsive behavior, and optional full-page extension view |
 | [Architecture](architecture.md) | Find component boundaries, dependency direction, and possible supporting services |

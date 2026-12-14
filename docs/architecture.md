@@ -27,7 +27,7 @@ For the approved [native collection phase](decisions/0005-native-collection.md),
 
 The collector owns source cleanup and validation. The engine owns linguistic normalization and features used by the model, consistently across training and prediction. Model artifacts would carry versions for reproducibility, with storage and packaging still open. The extension reads the analysis result contract, including collection coverage, without needing provider internals or model training code.
 
-The approved side panel and optional future full-page view share one session result. See the [interface decision](decisions/0006-extension-interface.md).
+The side panel and implemented optional full-page view share one session result. See the [interface decision](decisions/0006-extension-interface.md).
 
 ## Supporting components
 

@@ -25,12 +25,14 @@ npm run build:app
 4. Click **Analyze** to confirm permission to collect from this URL and its destination, including automatic loading. Grant Chrome access if prompted. The new tab uses this profile's existing browser session and stays inactive by default. Only select foreground troubleshooting explicitly. If Facebook requires authentication, sign in through Facebook separately before retrying.
 5. Watch counts and elapsed time, cancel if needed, or reopen the panel for the same run. Once finished, review the **Overview** dashboard (status, coverage caveats, collection counts, honest NLP unavailability, and collapsible **Collection details**), switch to **Comments** to search text or references, filter by top-level or replies, expand long comments, and follow reply-to-parent links across large batches, or open **Topics** for NLP readiness status. Use **Change post** (with session-clear confirmation) or **Clear results** to analyze another post. Results stay in trusted extension session storage until cleared, revoked or the session ends. Live Facebook runs perform no NLP analysis and never receive simulated labels or topics.
 
+In **Comments**, use **Show next** to reveal the next group of records in a large batch.
+
 ### Synthetic demonstration mode (Phase 4)
 
 From the idle side panel, expand **Synthetic demonstration mode** to preview the full analysis interface (**Overview** statistics and proportional charts, **Comments** classification badges and filters, and **Topics** groups with keywords, supporting comments, and unassigned suggestions) using predetermined synthetic Filipino, English, and Taglish fixtures.
 
 - Six synthetic scenarios exercise full analysis (with partial collection and an optional reply-analysis scope toggle), zero actionable suggestions, insufficient suggestions for topic modeling, topic modeling failure (preserving classifications), classification failure (with retry and zero fabricated counts), and NLP unavailable.
-- A persistent **Synthetic demo** banner remains visible across all tabs, and the mock provider rejects any live Facebook batch lacking a registered fixture ID. Demo sessions stay in memory and do not overwrite live `chrome.storage.session` runs.
+- A persistent **Synthetic demo** banner remains visible across all tabs. The mock provider only labels the in-memory batch registered for the selected fixture. Demo sessions stay in memory and do not overwrite live `chrome.storage.session` runs.
 
 ### Optional full-page analysis view (Phase 5)
 

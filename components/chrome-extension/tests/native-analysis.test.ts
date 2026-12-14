@@ -101,6 +101,48 @@ test('mock provider refuses live Facebook batches lacking a registered fixtureId
   assert.equal(validateAnalysisResult(unavailable, liveRequest), null);
 });
 
+test('only the registered batch can receive synthetic labels, even when post and comment references match', async () => {
+  const provider = createMockAnalysisProvider(0);
+  const fixture = getSyntheticFixture('infra-complete')!;
+  const batch = fixture.run.result!;
+  const request: AnalysisRequest = {
+    schemaVersion: 1,
+    batch,
+    scope: { includeRepliesInAnalysis: false },
+    fixtureId: fixture.id,
+  };
+  const result = await provider.analyze(request);
+  const mismatchedRequest = {
+    ...request,
+    batch: { ...batch, comments: batch.comments.map(comment => ({ ...comment, text: 'Unregistered batch text' })) },
+  };
+
+  assert.equal(typeof validateAnalysisResult(result, mismatchedRequest), 'string');
+  await assert.rejects(provider.analyze(mismatchedRequest), TypeError);
+});
+
+test('model results validate against eligible records and malformed requests return errors', async () => {
+  const fixture = getSyntheticFixture('infra-complete')!;
+  const batch = fixture.run.result!;
+  const request: AnalysisRequest = {
+    schemaVersion: 1,
+    batch,
+    scope: { includeRepliesInAnalysis: false },
+  };
+  const demo = await createMockAnalysisProvider(0).analyze({ ...request, fixtureId: fixture.id });
+  const model: AnalysisResult = { ...demo, source: 'model', providerVersion: 'test-model-v1' };
+  assert.equal(validateAnalysisResult(model, request), null);
+  assert.equal(typeof validateAnalysisResult({ ...model, source: 'none' }, request), 'string');
+
+  for (const record of [null, { ...batch.comments[0], kind: 'unknown' }, batch.comments[1]]) {
+    const malformed = {
+      ...request,
+      batch: { ...batch, comments: [record, ...batch.comments.slice(1)] },
+    } as AnalysisRequest;
+    assert.equal(typeof validateAnalysisResult(model, malformed), 'string');
+  }
+});
+
 test('validator rejects synthetic leakage onto live runs, count mismatches, excluded replies, and non-actionable topics', async () => {
   const provider = createMockAnalysisProvider(0);
   const infra = getSyntheticFixture('infra-complete')!;

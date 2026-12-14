@@ -32,9 +32,7 @@ export function createMockAnalysisProvider(delayMs = 350): AnalysisProvider {
     id: 'mock-synthetic-v1',
     async analyze(request: AnalysisRequest, signal?: AbortSignal): Promise<AnalysisResult> {
       const reqError = validateAnalysisRequest(request);
-      if (reqError) {
-        return failedAnalysis(request, 'synthetic_demo', 'mock-v1-fixture', 'invalid_request', reqError);
-      }
+      if (reqError) throw new TypeError(reqError);
       if (!request.fixtureId) {
         return unavailableAnalysis(
           request,
@@ -42,7 +40,7 @@ export function createMockAnalysisProvider(delayMs = 350): AnalysisProvider {
         );
       }
       const fixture = getSyntheticFixture(request.fixtureId);
-      if (!fixture || fixture.run.result?.postRef !== request.batch.postRef) {
+      if (!fixture) {
         return unavailableAnalysis(
           request,
           'No registered synthetic demonstration fixture matched this request.',

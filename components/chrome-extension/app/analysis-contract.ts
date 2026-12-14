@@ -1,4 +1,5 @@
 import type { CollectionResult, Issue } from '../../facebook-collector/src/contracts.ts';
+import { getSyntheticFixture } from './synthetic-fixtures.ts';
 
 export type ClassificationLabel = 'actionable' | 'other';
 export type AnalysisSource = 'model' | 'synthetic_demo' | 'none';
@@ -12,7 +13,7 @@ export interface AnalysisRequest {
     // Independent of collection scope; defaults to false pending research approval.
     includeRepliesInAnalysis: boolean;
   };
-  // Present only for explicitly registered synthetic demonstration fixtures.
+  // Present only when using the registered in-memory synthetic batch.
   fixtureId?: string;
 }
 
@@ -166,12 +167,24 @@ export function validateAnalysisRequest(request: AnalysisRequest): string | null
   if (!isRecord(request.scope) || typeof request.scope.includeRepliesInAnalysis !== 'boolean') {
     return 'Invalid reply analysis scope.';
   }
-  if (request.fixtureId !== undefined && (typeof request.fixtureId !== 'string' || !request.fixtureId.trim())) {
-    return 'Invalid fixture identifier.';
+  if (request.fixtureId !== undefined && (typeof request.fixtureId !== 'string'
+      || getSyntheticFixture(request.fixtureId)?.run.result !== request.batch)) {
+    return 'Analysis fixture does not match the registered synthetic batch.';
   }
-  if (request.batch.status === 'failed') return 'Cannot analyze a failed collection batch.';
+  if (request.batch.status !== 'complete' && request.batch.status !== 'partial') {
+    return 'Analysis requires a complete or partial collection batch.';
+  }
   if (request.batch.comments.length !== request.batch.coverage.collected) {
     return 'Collection batch count mismatch.';
+  }
+  const refs = new Set<string>();
+  for (const comment of request.batch.comments) {
+    if (!isRecord(comment) || typeof comment.commentRef !== 'string' || !comment.commentRef.trim()
+        || typeof comment.text !== 'string' || !comment.text.trim()
+        || (comment.kind !== 'top_level' && comment.kind !== 'reply') || refs.has(comment.commentRef)) {
+      return 'Invalid or duplicate analysis input comment.';
+    }
+    refs.add(comment.commentRef);
   }
   return null;
 }
@@ -195,6 +208,9 @@ export function validateAnalysisResult(
   // Never permit synthetic demo results to attach to live Facebook batches.
   if (result.source === 'synthetic_demo' && !request.fixtureId) {
     return 'Synthetic demonstration results cannot be applied to live Facebook collections.';
+  }
+  if (result.source === 'none' && result.status === 'complete') {
+    return 'Complete analysis must come from a provider.';
   }
 
   // Validate capabilities and reject inconsistent confidence flags.

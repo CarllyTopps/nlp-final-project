@@ -4,13 +4,30 @@ import { createRoot } from 'react-dom/client';
 import { ScanText, ShieldCheck } from 'lucide-react';
 import {
   failedAnalysis,
-  unavailableAnalysis,
   validateAnalysisResult,
   type AnalysisRequest,
   type AnalysisResult,
 } from './analysis-contract.ts';
+import { HttpAnalysisProvider } from './http-analysis.ts';
 import { createMockAnalysisProvider } from './mock-analysis.ts';
 import type { Run, ViewHandoff } from './protocol.ts';
+import {
+  LIVE_ANALYSIS_STORAGE_KEY,
+  LOOPBACK_HOST,
+  SERVICE_SETTINGS_STORAGE_KEY,
+  clearLiveAnalysis,
+  enforceTrustedSessionAccess,
+  isValidLiveAnalysisSnapshot,
+  isValidServiceSettings,
+  liveUnavailableAnalysis,
+  reconcileLiveAnalysis,
+  runLiveAnalysisWithGuard,
+  settingsConfigRevision,
+  writeLiveAnalysis,
+  type LiveAnalysisSnapshot,
+  type LiveContextSnapshot,
+  type LocalServiceSettings,
+} from './service-settings.ts';
 import { getSyntheticFixture } from './synthetic-fixtures.ts';
 import { CHUNK_SIZE, CommentsTab } from './CommentsTab.tsx';
 import { OverviewTab } from './OverviewTab.tsx';
@@ -69,6 +86,54 @@ function useRun() {
   return { run, loaded };
 }
 
+function useLocalServiceSession() {
+  const [serviceSettings, setServiceSettings] = useState<LocalServiceSettings | null>(null);
+  const [storedLiveAnalysis, setStoredLiveAnalysis] = useState<LiveAnalysisSnapshot | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let settingsChanged = false;
+    let analysisChanged = false;
+
+    function update(changes: Record<string, chrome.storage.StorageChange>) {
+      if (SERVICE_SETTINGS_STORAGE_KEY in changes) {
+        settingsChanged = true;
+        const next = changes[SERVICE_SETTINGS_STORAGE_KEY].newValue;
+        setServiceSettings(isValidServiceSettings(next) ? next : null);
+      }
+      if (LIVE_ANALYSIS_STORAGE_KEY in changes) {
+        analysisChanged = true;
+        const next = changes[LIVE_ANALYSIS_STORAGE_KEY].newValue;
+        setStoredLiveAnalysis(isValidLiveAnalysisSnapshot(next) ? next : null);
+      }
+    }
+
+    chrome.storage.session.onChanged.addListener(update);
+    void enforceTrustedSessionAccess().then(() =>
+      chrome.storage.session.get([SERVICE_SETTINGS_STORAGE_KEY, LIVE_ANALYSIS_STORAGE_KEY]),
+    ).then(data => {
+      if (!settingsChanged) {
+        const rawSettings = data[SERVICE_SETTINGS_STORAGE_KEY];
+        setServiceSettings(isValidServiceSettings(rawSettings) ? rawSettings : null);
+      }
+      if (!analysisChanged) {
+        const rawAnalysis = data[LIVE_ANALYSIS_STORAGE_KEY];
+        setStoredLiveAnalysis(isValidLiveAnalysisSnapshot(rawAnalysis) ? rawAnalysis : null);
+      }
+      setLoaded(true);
+    });
+    return () => chrome.storage.session.onChanged.removeListener(update);
+  }, []);
+
+  return {
+    serviceSettings,
+    setServiceSettings,
+    storedLiveAnalysis,
+    setStoredLiveAnalysis,
+    loaded,
+  };
+}
+
 interface DemoSession {
   fixtureId: string;
   title: string;
@@ -80,8 +145,27 @@ interface DemoSession {
 
 function App() {
   const { run: liveRun, loaded: sessionLoaded } = useRun();
+  const {
+    serviceSettings,
+    setServiceSettings,
+    storedLiveAnalysis,
+    setStoredLiveAnalysis,
+    loaded: settingsLoaded,
+  } = useLocalServiceSession();
   const [demo, setDemo] = useState<DemoSession | null>(null);
   const demoAbortRef = useRef<AbortController | null>(null);
+
+  const [liveAnalyzing, setLiveAnalyzing] = useState(false);
+  const [liveCancelled, setLiveCancelled] = useState(false);
+  const [liveIncludeReplies, setLiveIncludeReplies] = useState(false);
+  const liveAbortRef = useRef<AbortController | null>(null);
+  const liveRequestSeqRef = useRef(0);
+  const liveContextRef = useRef<LiveContextSnapshot>({
+    runId: null,
+    runFinished: false,
+    configRevision: 'unconfigured',
+    isDemo: false,
+  });
 
   // For full-page tabs: pin the opened run ID so clearing or replacing never silently swaps posts.
   const [pinnedRunId, setPinnedRunId] = useState<string | null>(null);
@@ -210,6 +294,43 @@ function App() {
 
   const activeRun = fullViewSessionStale ? undefined : (isDemo ? demo?.run : liveRun);
   const activeRunId = activeRun?.id;
+  const configRevision = settingsConfigRevision(serviceSettings);
+
+  liveContextRef.current = {
+    runId: liveRun?.id ?? null,
+    runFinished: Boolean(
+      liveRun && liveRun.stage === 'finished' && liveRun.result && liveRun.result.status !== 'failed',
+    ),
+    configRevision,
+    isDemo,
+  };
+
+  useEffect(() => {
+    return () => {
+      demoAbortRef.current?.abort();
+      liveRequestSeqRef.current += 1;
+      liveAbortRef.current?.abort();
+    };
+  }, []);
+
+  // Abort any in-flight live analysis whenever the run, config, view staleness, or demo mode changes.
+  const liveLifecycleKey = `${liveRun?.id ?? ''}|${liveRun?.stage ?? ''}|${configRevision}|${isDemo ? '1' : '0'}|${fullViewSessionStale ? '1' : '0'}`;
+  useEffect(() => {
+    liveRequestSeqRef.current += 1;
+    liveAbortRef.current?.abort();
+    liveAbortRef.current = null;
+    setLiveAnalyzing(false);
+    setLiveCancelled(false);
+  }, [liveLifecycleKey]);
+
+  // Discard cached live analysis when collection changes, clears, or settings change/forget.
+  useEffect(() => {
+    if (!sessionLoaded || !settingsLoaded || isDemo || !storedLiveAnalysis) return;
+    if (reconcileLiveAnalysis(storedLiveAnalysis, liveRun, serviceSettings) === null) {
+      setStoredLiveAnalysis(null);
+      void clearLiveAnalysis().catch(() => {});
+    }
+  }, [sessionLoaded, settingsLoaded, isDemo, storedLiveAnalysis, liveRun, serviceSettings, setStoredLiveAnalysis]);
 
   // Reset explorer state only when the active run changes (preserving carried-over full-view handoff).
   useEffect(() => {
@@ -227,6 +348,7 @@ function App() {
     setVisibleCount(CHUNK_SIZE);
     setHighlightedRef(null);
     setPendingJumpRef(null);
+    setLiveIncludeReplies(false);
     scrollPositions.current = { overview: 0, comments: 0, topics: 0 };
   }, [activeRunId]);
 
@@ -261,16 +383,111 @@ function App() {
     [activeRun?.result?.comments],
   );
 
-  // Live Facebook runs ALWAYS use unavailableAnalysis (never mock/simulated labels).
+  const liveReconciled = useMemo(
+    () => (isDemo || fullViewSessionStale
+      ? null
+      : reconcileLiveAnalysis(storedLiveAnalysis, liveRun, serviceSettings)),
+    [isDemo, fullViewSessionStale, storedLiveAnalysis, liveRun, serviceSettings],
+  );
+
+  // Clear classification filters if live analysis becomes unavailable (e.g., settings forgotten or changed).
+  useEffect(() => {
+    if (!isDemo && (!liveReconciled || liveReconciled.status !== 'complete')) {
+      setLabelFilter('all');
+      setTopicFilterId(null);
+    }
+  }, [isDemo, liveReconciled]);
+
+  // Live Facebook runs use validated local loopback results only after explicit user action; never mock/simulated labels.
   const analysis: AnalysisResult | null = useMemo(() => {
     if (!activeRun?.result || activeRun.result.status === 'failed') return null;
     if (isDemo) return demo?.analysis ?? null;
-    return unavailableAnalysis({
-      schemaVersion: 1,
-      batch: activeRun.result,
-      scope: { includeRepliesInAnalysis: false },
+    if (liveReconciled) return liveReconciled;
+    return liveUnavailableAnalysis(
+      activeRun,
+      serviceSettings?.port ?? null,
+      liveCancelled,
+    );
+  }, [activeRun, isDemo, demo?.analysis, liveReconciled, serviceSettings?.port, liveCancelled]);
+
+  const handleServiceSettingsChange = useCallback((next: LocalServiceSettings | null) => {
+    liveRequestSeqRef.current += 1;
+    liveAbortRef.current?.abort();
+    liveAbortRef.current = null;
+    setLiveAnalyzing(false);
+    setLiveCancelled(false);
+    setStoredLiveAnalysis(null);
+    setServiceSettings(next);
+  }, [setServiceSettings, setStoredLiveAnalysis]);
+
+  const runLiveAnalysis = useCallback(() => {
+    if (isDemo || fullViewSessionStale || !serviceSettings || !liveRun?.result) return;
+    if (liveRun.stage !== 'finished' || liveRun.result.status === 'failed' || liveRun.result.coverage.collected === 0) {
+      return;
+    }
+
+    liveAbortRef.current?.abort();
+    const controller = new AbortController();
+    liveAbortRef.current = controller;
+    const seq = ++liveRequestSeqRef.current;
+    const targetRun = liveRun;
+    const targetSettings = serviceSettings;
+    const targetConfigRevision = settingsConfigRevision(targetSettings);
+    const includeRepliesInAnalysis = liveRun.result.coverage.replies.collected > 0
+      ? liveIncludeReplies
+      : false;
+
+    setError('');
+    setLiveCancelled(false);
+    setLiveAnalyzing(true);
+
+    const provider = new HttpAnalysisProvider({
+      port: targetSettings.port,
+      token: targetSettings.token,
     });
-  }, [activeRun?.result, isDemo, demo?.analysis]);
+
+    void runLiveAnalysisWithGuard({
+      run: targetRun,
+      settings: targetSettings,
+      includeRepliesInAnalysis,
+      seq,
+      signal: controller.signal,
+      getCurrentSeq: () => liveRequestSeqRef.current,
+      getCurrentContext: () => liveContextRef.current,
+      provider,
+    }).then(outcome => {
+      if (outcome.kind === 'stale' || seq !== liveRequestSeqRef.current || controller.signal.aborted) return;
+      liveAbortRef.current = null;
+      setLiveAnalyzing(false);
+      if (outcome.kind === 'cancelled') {
+        setLiveCancelled(true);
+        setStoredLiveAnalysis(null);
+        void clearLiveAnalysis().catch(() => {});
+        return;
+      }
+      if (outcome.kind === 'permission_denied') {
+        setError(outcome.message);
+        return;
+      }
+      const snapshot: LiveAnalysisSnapshot = {
+        runId: targetRun.id,
+        configRevision: targetConfigRevision,
+        result: outcome.result,
+      };
+      setStoredLiveAnalysis(snapshot);
+      void writeLiveAnalysis(snapshot).catch(() => {});
+    });
+  }, [isDemo, fullViewSessionStale, serviceSettings, liveRun, liveIncludeReplies, setStoredLiveAnalysis]);
+
+  const cancelLiveAnalysis = useCallback(() => {
+    liveRequestSeqRef.current += 1;
+    liveAbortRef.current?.abort();
+    liveAbortRef.current = null;
+    setLiveAnalyzing(false);
+    setLiveCancelled(true);
+    setStoredLiveAnalysis(null);
+    void clearLiveAnalysis().catch(() => {});
+  }, [setStoredLiveAnalysis]);
 
   const classifications = useMemo(
     () => buildClassificationMap(analysis),
@@ -356,13 +573,23 @@ function App() {
 
   async function command(type: 'cancel' | 'clear') {
     setError('');
+    if (type === 'clear') {
+      liveRequestSeqRef.current += 1;
+      liveAbortRef.current?.abort();
+      liveAbortRef.current = null;
+      setLiveAnalyzing(false);
+      setLiveCancelled(false);
+      setStoredLiveAnalysis(null);
+      void clearLiveAnalysis().catch(() => {});
+    }
     const ok = await chrome.runtime.sendMessage({ type, id: liveRun?.id }).catch(() => false);
     if (ok && type === 'clear') setPinnedRunId(null);
     if (!ok) setError('The run changed. Reopen the panel to see its current state.');
   }
 
   const analyzingDemo = isDemo && demo?.stage === 'analyzing';
-  const hasResult = Boolean(activeRun?.result && outcome && !analyzingDemo);
+  const analyzingLive = !isDemo && !fullViewSessionStale && liveAnalyzing;
+  const hasResult = Boolean(activeRun?.result && outcome && !analyzingDemo && !analyzingLive);
   const showExplorerTabs = Boolean(hasResult && activeRun!.result!.status !== 'failed' && analysis);
 
   return (
@@ -451,6 +678,8 @@ function App() {
           />
         ) : !activeRun && handoffLoaded ? (
           <AnalyzeForm
+            serviceSettings={serviceSettings}
+            onServiceSettingsChange={handleServiceSettingsChange}
             onError={setError}
             onStartDemo={(fixtureId, includeReplies) => runSyntheticAnalysis(fixtureId, includeReplies)}
           />
@@ -466,6 +695,15 @@ function App() {
             isDemo={true}
             title={demo.title}
             onCancel={exitDemo}
+          />
+        )}
+
+        {analyzingLive && liveRun?.result && (
+          <AnalyzingView
+            collectedCount={liveRun.result.coverage.collected}
+            isDemo={false}
+            title={`${LOOPBACK_HOST}:${serviceSettings?.port ?? 8765}`}
+            onCancel={cancelLiveAnalysis}
           />
         )}
 
@@ -486,7 +724,13 @@ function App() {
                 outcome={outcome}
                 analysis={analysis}
                 unlinkedReplies={commentIndex.unlinkedReplies}
+                isDemo={isDemo}
                 isFullView={isFullView}
+                serviceSettings={isDemo ? null : serviceSettings}
+                liveIncludeReplies={liveIncludeReplies}
+                onLiveIncludeRepliesChange={isDemo ? undefined : setLiveIncludeReplies}
+                onRunLiveAnalysis={isDemo ? undefined : runLiveAnalysis}
+                onServiceSettingsChange={isDemo ? undefined : handleServiceSettingsChange}
                 onOpenComments={() => {
                   setLabelFilter('all');
                   setTopicFilterId(null);
@@ -504,7 +748,9 @@ function App() {
                 }}
                 onRetryAnalysis={isDemo && demo
                   ? () => runSyntheticAnalysis(demo.fixtureId, demo.includeRepliesInAnalysis)
-                  : undefined}
+                  : (!isDemo && serviceSettings && activeRun.result.coverage.collected > 0
+                    ? runLiveAnalysis
+                    : undefined)}
                 onAnalyzeAnother={() => (isDemo ? exitDemo() : void command('clear'))}
               />
             )}
@@ -560,7 +806,9 @@ function App() {
                 onJumpToComment={handleJumpToComment}
                 onRetryAnalysis={isDemo && demo
                   ? () => runSyntheticAnalysis(demo.fixtureId, demo.includeRepliesInAnalysis)
-                  : undefined}
+                  : (!isDemo && serviceSettings && activeRun.result.coverage.collected > 0
+                    ? runLiveAnalysis
+                    : undefined)}
               />
             )}
           </div>
@@ -578,7 +826,9 @@ function App() {
         <span>
           {isDemo
             ? 'Synthetic demo · Simulated NLP results (never applied to live Facebook comments)'
-            : 'Local session only · Background tab closes when finished'}
+            : analysis?.status === 'complete' && analysis.source === 'model'
+              ? 'Local session only · Loopback 127.0.0.1 inference · No external upload'
+              : 'Local session only · Background tab closes when finished'}
         </span>
       </footer>
     </div>

@@ -128,9 +128,10 @@ export function TopicsTab({
 
   const { topics, counts } = analysis;
 
-  // 3. Classification succeeded, but topic modeling had insufficient input or failed.
+  // 3. Classification succeeded, but topic modeling is unavailable, had insufficient input, or failed.
   if (topics.status !== 'available') {
     const isFailure = topics.status === 'failed';
+    const isUnavailable = topics.status === 'unavailable';
     const isZero = counts.actionable === 0;
     return (
       <section className={styles.stack} aria-label="Topics status">
@@ -145,16 +146,20 @@ export function TopicsTab({
             <h2>
               {isFailure
                 ? 'Topic modeling failed'
-                : isZero
-                  ? 'No actionable suggestions detected'
-                  : 'Too few actionable suggestions for topics'}
+                : isUnavailable
+                  ? 'Topics unavailable'
+                  : isZero
+                    ? 'No actionable suggestions detected'
+                    : 'Too few actionable suggestions for topics'}
             </h2>
           </div>
           <p>
             {topics.reason
-              ?? (isZero
-                ? 'None of the analyzed comments were classified as actionable suggestions.'
-                : 'There were too few actionable suggestions to form coherent topic groups.')}
+              ?? (isUnavailable
+                ? 'Topic modeling is not yet enabled for this model.'
+                : isZero
+                  ? 'None of the analyzed comments were classified as actionable suggestions.'
+                  : 'There were too few actionable suggestions to form coherent topic groups.')}
           </p>
           <p className={styles.muted}>
             {counts.actionable} actionable {counts.actionable === 1 ? 'suggestion' : 'suggestions'} out

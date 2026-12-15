@@ -348,17 +348,14 @@ def test_auth_enforcement_on_analyze(
 
 
 def test_service_config_security_validation() -> None:
-    # Non-loopback host rejected
-    for bad_host in ("0.0.0.0", "192.168.1.50", "::", "example.com", ""):
+    # Align with the extension's one permitted IPv4 origin.
+    for bad_host in ("0.0.0.0", "192.168.1.50", "::", "::1", "localhost", "example.com", ""):
         with pytest.raises(ValueError, match="loopback"):
             ServiceConfig(host=bad_host, api_token=TEST_TOKEN)
 
-    # Loopback hosts accepted
-    for good_host in ("127.0.0.1", "::1", "localhost"):
-        cfg = ServiceConfig(host=good_host, api_token=TEST_TOKEN)
-        assert cfg.host == good_host
-        # Secret token must never appear in repr(config).
-        assert TEST_TOKEN not in repr(cfg)
+    cfg = ServiceConfig(host="127.0.0.1", api_token=TEST_TOKEN)
+    assert cfg.host == "127.0.0.1"
+    assert TEST_TOKEN not in repr(cfg)
 
     # Empty or short API tokens rejected
     for bad_token in ("", "   ", "too-short-15chr", " " * 20):

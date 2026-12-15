@@ -37,7 +37,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
     await cp('dist-app', extension, { recursive: true });
     const path = join(extension, 'manifest.json');
     const manifest = JSON.parse(await readFile(path, 'utf8'));
-    assert.deepEqual(manifest.optional_host_permissions, host.origins);
+    assert.deepEqual(manifest.optional_host_permissions, [...host.origins, 'http://127.0.0.1/*']);
     assert.deepEqual(manifest.optional_permissions, shareGrant.permissions);
     assert.deepEqual(manifest.permissions.sort(), ['alarms','declarativeNetRequest','scripting','sidePanel','storage']);
     assert.equal(manifest.host_permissions, undefined);

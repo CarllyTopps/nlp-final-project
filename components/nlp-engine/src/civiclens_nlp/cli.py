@@ -339,7 +339,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--host",
         default="127.0.0.1",
-        help="Loopback bind host ('127.0.0.1', '::1', or 'localhost' only; default: 127.0.0.1).",
+        help="Bind to the extension's IPv4 loopback address (127.0.0.1 only).",
     )
     s.add_argument(
         "--port",

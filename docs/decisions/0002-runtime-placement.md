@@ -20,5 +20,6 @@
 **Consequences:**
 
 - Stage 5 implements and verifies the local inference service and contract compatibility using synthetic fixtures and frozen `EXP-10`.
-- Live Chrome extension wiring, `host_permissions`, and end-to-end browser QA remain deferred to Stages 6 and 7.
+- Stage 6 connects the extension through the existing v1 provider interface. The manifest grants `http://127.0.0.1/*` because Chrome match patterns cannot restrict ports. The provider restricts requests to the selected port and fixed service paths. Only analysis requests carry the session token. The operator starts and stops the Python process separately. Future packaging can manage that lifecycle without changing the analysis contract.
+- The extension and service both use the literal IPv4 loopback address. Comprehensive end-to-end QA remains a separate Stage 7 decision.
 - Persistence, multi-user authentication, and hosted TLS deployment remain out of scope for the local v1 demonstration and will be specified before any hosted rollout.

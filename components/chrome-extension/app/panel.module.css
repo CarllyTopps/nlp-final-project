@@ -980,6 +980,143 @@ p {
   color: var(--cl-ink-900);
 }
 
+/* Local loopback NLP service settings & verified model metadata */
+.serviceSection {
+  background: var(--cl-surface);
+  border: 1px solid var(--cl-border);
+  border-radius: var(--cl-radius-lg);
+  overflow: hidden;
+  box-shadow: var(--cl-shadow-sm);
+}
+
+.shellFull .form + .serviceSection {
+  max-width: 540px;
+}
+
+.serviceToggleBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 0;
+  background: var(--cl-surface-subtle);
+  color: var(--cl-ink-900);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.serviceToggleBtn:hover {
+  background: var(--cl-brand-50);
+}
+
+.serviceToggleRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.servicePanel {
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  border-top: 1px solid var(--cl-border);
+}
+
+.servicePanel code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  background: #edf3f3;
+  padding: 1px 4px;
+  border-radius: 4px;
+  color: var(--cl-ink-900);
+}
+
+.serviceFieldGrid {
+  display: grid;
+  grid-template-columns: minmax(90px, 110px) minmax(0, 1fr);
+  gap: 8px;
+}
+
+@media (max-width: 340px) {
+  .serviceFieldGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.inlineLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.serviceActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.serviceStatusOk,
+.serviceStatusErr,
+.serviceStatusInfo {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: var(--cl-radius-sm);
+  font-size: 11.5px;
+  border: 1px solid transparent;
+}
+
+.serviceStatusOk {
+  background: var(--cl-ok-bg);
+  border-color: var(--cl-ok-border);
+  color: var(--cl-ok-ink);
+}
+
+.serviceStatusErr {
+  background: var(--cl-err-bg);
+  border-color: var(--cl-err-border);
+  color: var(--cl-err-ink);
+}
+
+.serviceStatusInfo {
+  background: #edf3f5;
+  border-color: #cbd8dc;
+  color: var(--cl-ink-700);
+}
+
+.localRunBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 2px;
+}
+
+.modelMetaBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.modelPill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--cl-brand-50);
+  border: 1px solid var(--cl-brand-200);
+  color: var(--cl-brand-700);
+}
+
 /* Synthetic demonstration launcher */
 .demoSection {
   background: var(--cl-surface);

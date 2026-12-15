@@ -97,17 +97,25 @@ components/nlp-engine/.venv/Scripts/python.exe -m civiclens_nlp compare-runs `
 
 ### 4. Local loopback-only FastAPI/Uvicorn inference service (Stage 5, ADR 0002)
 
-Per [ADR 0002](../../docs/decisions/0002-runtime-placement.md) and [ADR 0008](../../docs/decisions/0008-final-nlp-model-selection.md), the local inference service serves a verified external checkpoint (e.g., frozen `EXP-10`) strictly on loopback (`127.0.0.1`, `::1`, or `localhost`). Set the required shared secret (minimum 16 characters) in the `CIVICLENS_API_TOKEN` environment variable — never as a CLI flag:
+Per [ADR 0002](../../docs/decisions/0002-runtime-placement.md) and [ADR 0008](../../docs/decisions/0008-final-nlp-model-selection.md), the local inference service serves a verified external checkpoint (e.g., frozen `EXP-10`) on `127.0.0.1` only. Use the [extension setup](../chrome-extension/README.md#local-classification) to obtain the unpacked extension ID. Generate a unique random URL-safe token in a password manager (at least 16 characters, preferably 32 or more). Use it for this browser session and service process only. Enter it at the hidden prompt so the token stays out of command history. Run from the repository root with the environment installed as above.
 
 ```powershell
-$env:CIVICLENS_API_TOKEN = "<at-least-16-char-local-secret>"
+$secret = Read-Host "Local CivicLens token" -AsSecureString
+$env:CIVICLENS_API_TOKEN = [System.Net.NetworkCredential]::new("", $secret).Password
+$secret.Dispose()
+try {
 components/nlp-engine/.venv/Scripts/python.exe -m civiclens_nlp serve `
   --checkpoint-dir "C:\path\to\external\checkpoints\exp-10" `
   --expected-sha256 3832f5c2409e3ab860bf5f6c8e0ad32dd3aea1ff6d96095e01890f1361274378 `
   --host 127.0.0.1 `
   --port 8765 `
   --allowed-origin "chrome-extension://<your-extension-id>"
+} finally {
+  Remove-Item Env:CIVICLENS_API_TOKEN -ErrorAction SilentlyContinue
+}
 ```
+
+Keep the terminal open while classifying. Stop the process with Ctrl+C. The cleanup removes the token from this shell. Forget the token in the extension too. Restart with a new secret after exposure or when starting a new session. The extension never starts or installs Python. Only run a trusted local service on the configured port. A metadata check cannot authenticate the process listening there.
 
 **Endpoints:**
 - `GET /health` — unauthenticated readiness probe (`status`, `ready`, `modelLoaded`, `schemaVersion`; zero local paths).
@@ -115,7 +123,7 @@ components/nlp-engine/.venv/Scripts/python.exe -m civiclens_nlp serve `
 - `POST /v1/analyze` — authenticated via constant-time verified `X-CivicLens-Token: <token>` or `Authorization: Bearer <token>` header (`401` if missing/invalid). Accepts a v1 `AnalysisRequest`, normalizes raw comment text via `normalize_for_inference(..., already_normalized=False)`, classifies with the verified checkpoint, and returns a v1 `AnalysisResult` (`topics.status = "unavailable"`).
 
 **Security & operational limits:**
-- **Loopback only:** Non-loopback bind hosts (including `0.0.0.0`) fail closed at configuration and startup.
+- **Loopback only:** The service rejects every bind host except `127.0.0.1`, including `localhost` and IPv6 aliases.
 - **Strict CORS allowlist:** Explicit `chrome-extension://<id>` origins only (per ADR 0002); wildcard `*` and web origins are rejected and `allow_credentials` is always `false`.
 - **Fail-closed integrity:** Every startup verifies `model.joblib` SHA-256 against `metadata.json` and, when set, `--expected-sha256`.
 - **Bounded payloads:** Defaults to `max_body_bytes = 1_048_576` (1 MiB, enforced on both `Content-Length` and streamed bytes → `413`), `max_comments = 1_000` (`413`), and `max_comment_chars = 10_000` (`422`). Invalid JSON returns `400`; contract violations return `422`.
@@ -127,4 +135,4 @@ components/nlp-engine/.venv/Scripts/python.exe -m civiclens_nlp serve `
 - **Holdout protection.** Both `train-dev` and `compare-runs` set `allow_test=False`. The loader hashes archive members for provenance and leaves `test.csv` undecoded, unparsed and unscored. OOF calibration (`sigmoid`/`isotonic`) and OOF threshold selection (`oof_f1`/`oof_precision_floor`) fit exclusively on train-only post-grouped folds and never inspect `dev.csv`.
 - **Honest calibration signaling:** `confidenceCalibrated` is set to `true` ONLY when leak-free OOF calibration is fitted on natural-prevalence `train_natural.csv`. Uncalibrated models and models fitted on undersampled `train_balanced.csv` remain `confidenceCalibrated: false`.
 - **Data & artifact hygiene:** Never extract restricted CSVs or write `model.joblib` binaries inside the Git worktree (`save_checkpoint()` refuses targets inside the active project or non-home Git worktrees by default). Shareable aggregate summaries belong under [experiments](../../experiments/README.md).
-- **Open Phase 6 items:** Topic modeling, cue-feature circularity ablations, reply analysis policy (`includeRepliesInAnalysis` defaults to `false`), and live Chrome extension wiring (`host_permissions`, end-to-end browser QA) remain gated by Stages 6–7.
+- **Open Phase 6 items:** Topic modeling, cue-feature circularity ablations, reply analysis policy (`includeRepliesInAnalysis` defaults to `false`), and comprehensive end-to-end browser QA remain outside this integration.

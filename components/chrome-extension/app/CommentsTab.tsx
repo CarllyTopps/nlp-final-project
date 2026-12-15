@@ -6,6 +6,7 @@ import type {
   CommentClassification,
   DiscoveredTopic,
 } from './analysis-contract.ts';
+import { formatConfidenceBadge } from './service-settings.ts';
 import {
   filterIndexedComments,
   needsExpansion,
@@ -24,8 +25,7 @@ const CommentRow = memo(function CommentRow({
   hasParentInBatch,
   classification,
   analysisComplete,
-  confidenceCalibrated,
-  isDemo,
+  analysis,
   expanded,
   highlighted,
   onToggleExpand,
@@ -36,8 +36,7 @@ const CommentRow = memo(function CommentRow({
   hasParentInBatch: boolean;
   classification: CommentClassification | undefined;
   analysisComplete: boolean;
-  confidenceCalibrated: boolean;
-  isDemo: boolean;
+  analysis: Pick<AnalysisResult, 'source' | 'status' | 'capabilities'>;
   expanded: boolean;
   highlighted: boolean;
   onToggleExpand: (ref: string) => void;
@@ -45,6 +44,9 @@ const CommentRow = memo(function CommentRow({
 }) {
   const long = needsExpansion(comment.text);
   const displayText = long && !expanded ? truncateComment(comment.text) : comment.text;
+  const scoreBadge = classification?.confidence !== undefined
+    ? formatConfidenceBadge(classification.confidence, analysis)
+    : null;
 
   return (
     <article
@@ -63,16 +65,9 @@ const CommentRow = memo(function CommentRow({
         ) : analysisComplete ? (
           <span className={styles.excludedTag}>Excluded from NLP</span>
         ) : null}
-        {classification?.confidence !== undefined && (
-          <span
-            className={styles.scoreTag}
-            title={confidenceCalibrated
-              ? 'Calibrated model confidence'
-              : 'Uncalibrated score (not a calibrated probability)'}
-          >
-            {confidenceCalibrated
-              ? `Conf ${(classification.confidence * 100).toFixed(0)}%`
-              : `${isDemo ? 'Demo' : 'Uncalibrated'} score ${classification.confidence.toFixed(2)}`}
+        {scoreBadge && (
+          <span className={styles.scoreTag} title={scoreBadge.title}>
+            {scoreBadge.text}
           </span>
         )}
         <span className={comment.kind === 'reply' ? styles.replyTag : styles.topTag}>
@@ -360,8 +355,7 @@ export function CommentsTab({
               hasParentInBatch={Boolean(comment.parentRef && index.byRef.has(comment.parentRef))}
               classification={classifications.get(comment.commentRef)}
               analysisComplete={analysisComplete}
-              confidenceCalibrated={analysis.capabilities.confidenceCalibrated}
-              isDemo={analysis.source === 'synthetic_demo'}
+              analysis={analysis}
               expanded={expandedRefs.has(comment.commentRef)}
               highlighted={highlightedRef === comment.commentRef}
               onToggleExpand={onToggleExpand}

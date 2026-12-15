@@ -5,12 +5,18 @@ import {
   CheckCircle2,
   ChevronDown,
   MessageSquareText,
+  Play,
   RotateCcw,
   Sparkles,
   XCircle,
 } from 'lucide-react';
 import type { AnalysisResult } from './analysis-contract.ts';
 import type { Run } from './protocol.ts';
+import {
+  getVerifiedModelDisplay,
+  type LocalServiceSettings,
+} from './service-settings.ts';
+import { ServiceSettings } from './ServiceSettings.tsx';
 import {
   formatDuration,
   formatPercent,
@@ -23,7 +29,13 @@ export function OverviewTab({
   outcome,
   analysis,
   unlinkedReplies,
+  isDemo,
   isFullView,
+  serviceSettings,
+  liveIncludeReplies,
+  onLiveIncludeRepliesChange,
+  onRunLiveAnalysis,
+  onServiceSettingsChange,
   onOpenComments,
   onOpenActionableComments,
   onOpenTopics,
@@ -35,7 +47,13 @@ export function OverviewTab({
   outcome: OutcomeSummary;
   analysis: AnalysisResult;
   unlinkedReplies: number;
+  isDemo: boolean;
   isFullView: boolean;
+  serviceSettings: LocalServiceSettings | null;
+  liveIncludeReplies: boolean;
+  onLiveIncludeRepliesChange?: (next: boolean) => void;
+  onRunLiveAnalysis?: () => void;
+  onServiceSettingsChange?: (next: LocalServiceSettings | null) => void;
   onOpenComments: () => void;
   onOpenActionableComments: () => void;
   onOpenTopics: () => void;
@@ -47,6 +65,8 @@ export function OverviewTab({
   const { coverage } = result;
   const hasComments = coverage.collected > 0;
   const analyzedComplete = analysis.status === 'complete';
+  const modelDisplay = getVerifiedModelDisplay(analysis);
+  const canRunLocalNlp = !isDemo && Boolean(serviceSettings) && hasComments && Boolean(onRunLiveAnalysis);
   const { counts } = analysis;
   const actionablePct = counts.actionableRate !== null ? counts.actionableRate * 100 : 0;
   const otherPct = counts.analyzed > 0 ? 100 - actionablePct : 0;
@@ -76,12 +96,25 @@ export function OverviewTab({
     </div>
   );
 
+  const modelDiagnostics = modelDisplay ? [
+    { label: 'Model', value: modelDisplay.modelId },
+    { label: 'Decision threshold', value: String(modelDisplay.threshold) },
+    { label: 'Confidence', value: modelDisplay.confidenceCalibrated ? 'Calibrated P(actionable)' : 'Uncalibrated' },
+    { label: 'Provider version', value: modelDisplay.providerVersion },
+  ] : [];
+
   const diagnosticsDisclosure = (
     <details className={styles.disclosure}>
       <summary>
         Collection details <ChevronDown size={15} aria-hidden="true" />
       </summary>
       <dl className={styles.diagList}>
+        {modelDiagnostics.map(row => (
+          <div key={row.label} className={styles.diagRow}>
+            <dt>{row.label}</dt>
+            <dd>{row.value}</dd>
+          </div>
+        ))}
         {outcome.diagnostics.map(row => (
           <div key={row.label} className={styles.diagRow}>
             <dt>{row.label}</dt>
@@ -146,21 +179,49 @@ export function OverviewTab({
               <span
                 className={analysis.status === 'failed'
                   ? `${styles.badge} ${styles.tone_failed}`
-                  : styles.neutralPill}
+                  : canRunLocalNlp
+                    ? styles.chip
+                    : styles.neutralPill}
               >
                 {analysis.status === 'failed' ? (
                   <>
                     <XCircle size={12} aria-hidden="true" />
                     Analysis failed
                   </>
-                ) : 'Not connected'}
+                ) : canRunLocalNlp
+                  ? 'Ready (local)'
+                  : 'Not connected'}
               </span>
             </div>
             <p className={styles.muted}>
               {analysis.status === 'failed'
                 ? (analysis.issue?.message ?? 'Classification failed. No classification counts are reported.')
-                : 'Analysis unavailable. No NLP model is connected to classify actionable suggestions or discover topics for live Facebook comments yet.'}
+                : isDemo
+                  ? 'Analysis unavailable. No NLP model is connected to classify actionable suggestions or discover topics for live Facebook comments yet.'
+                  : (analysis.issue?.message ?? 'Analysis unavailable. Configure the local loopback NLP service (127.0.0.1) to classify actionable suggestions.')}
             </p>
+            {analysis.status === 'unavailable' && canRunLocalNlp && (
+              <div className={styles.localRunBlock}>
+                {coverage.replies.collected > 0 && onLiveIncludeRepliesChange && (
+                  <label className={styles.checkbox}>
+                    <input
+                      type="checkbox"
+                      checked={liveIncludeReplies}
+                      onChange={e => onLiveIncludeRepliesChange(e.target.checked)}
+                    />
+                    <span>Include collected replies in local NLP analysis (default off)</span>
+                  </label>
+                )}
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  onClick={onRunLiveAnalysis}
+                >
+                  <Play size={14} aria-hidden="true" />
+                  Run local NLP analysis
+                </button>
+              </div>
+            )}
             <div className={styles.rowBetween}>
               <span className={styles.muted}>0 analyzed · Actionable rate unavailable</span>
               {analysis.status === 'failed' && onRetryAnalysis ? (
@@ -176,6 +237,13 @@ export function OverviewTab({
               )}
             </div>
           </section>
+
+          {!isDemo && onServiceSettingsChange && (
+            <ServiceSettings
+              settings={serviceSettings}
+              onSettingsChange={onServiceSettingsChange}
+            />
+          )}
 
           {diagnosticsDisclosure}
         </div>
@@ -235,6 +303,16 @@ export function OverviewTab({
                 {counts.excludedByScope > 0 && ` · ${counts.excludedByScope} ${counts.excludedByScope === 1 ? 'reply' : 'replies'} excluded from NLP scope`}
                 {counts.unprocessed > 0 && ` · ${counts.unprocessed} unprocessed`}
               </p>
+            </div>
+          )}
+
+          {modelDisplay && (
+            <div className={styles.modelMetaBar} aria-label="Verified model identity">
+              <span className={styles.modelPill}>Model {modelDisplay.modelId}</span>
+              <span className={styles.modelPill}>Threshold {modelDisplay.threshold}</span>
+              {modelDisplay.confidenceCalibrated && (
+                <span className={styles.modelPill}>Calibrated P(actionable)</span>
+              )}
             </div>
           )}
 
@@ -313,6 +391,30 @@ export function OverviewTab({
             </p>
           )}
         </section>
+
+        {canRunLocalNlp && coverage.replies.collected > 0 && onLiveIncludeRepliesChange && (
+          <section className={styles.card} aria-label="Local NLP reply scope">
+            <label className={styles.checkbox}>
+              <input
+                type="checkbox"
+                checked={liveIncludeReplies}
+                onChange={e => onLiveIncludeRepliesChange(e.target.checked)}
+              />
+              <span>Include collected replies in local NLP analysis</span>
+            </label>
+            <button type="button" className={styles.secondaryBtn} onClick={onRunLiveAnalysis}>
+              <RotateCcw size={14} aria-hidden="true" />
+              Re-run local NLP analysis
+            </button>
+          </section>
+        )}
+
+        {!isDemo && onServiceSettingsChange && (
+          <ServiceSettings
+            settings={serviceSettings}
+            onSettingsChange={onServiceSettingsChange}
+          />
+        )}
 
         {diagnosticsDisclosure}
       </div>

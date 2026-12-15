@@ -5,7 +5,7 @@
   "version": "0.2.0",
   "minimum_chrome_version": "120",
   "permissions": ["sidePanel", "scripting", "storage", "declarativeNetRequest", "alarms"],
-  "optional_host_permissions": ["https://www.facebook.com/*"],
+  "optional_host_permissions": ["https://www.facebook.com/*", "http://127.0.0.1/*"],
   "optional_permissions": ["webRequest"],
   "action": { "default_title": "Open CivicLens" },
   "side_panel": { "default_path": "index.html" },

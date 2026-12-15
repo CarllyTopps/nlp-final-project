@@ -32,7 +32,7 @@ from .predict import ContractValidationError, analyze_batch_with_checkpoint
 API_SCHEMA_VERSION: int = 1
 API_TOKEN_ENV_VAR: str = "CIVICLENS_API_TOKEN"
 MIN_API_TOKEN_LENGTH: int = 16
-ALLOWED_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1", "localhost"})
+LOOPBACK_HOST = "127.0.0.1"
 
 _CHROME_EXTENSION_ORIGIN_RE = re.compile(r"^chrome-extension://[A-Za-z0-9_-]+$")
 _SAFE_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -97,7 +97,7 @@ class _SecurityHeadersMiddleware:
 class ServiceConfig:
     """Validated configuration for the local CivicLens NLP inference service."""
 
-    host: str = "127.0.0.1"
+    host: str = LOOPBACK_HOST
     port: int = 8765
     checkpoint_dir: Path | None = None
     expected_sha256: str | None = None
@@ -108,10 +108,8 @@ class ServiceConfig:
     max_comment_chars: int = 10_000
 
     def __post_init__(self) -> None:
-        if not isinstance(self.host, str) or self.host not in ALLOWED_LOOPBACK_HOSTS:
-            raise ValueError(
-                "Service host must be a loopback address ('127.0.0.1', '::1', or 'localhost')."
-            )
+        if self.host != LOOPBACK_HOST:
+            raise ValueError("Service requires the IPv4 loopback address 127.0.0.1.")
         if not _is_positive_int(self.port) or self.port > 65535:
             raise ValueError("Service port must be an integer between 1 and 65535.")
 
@@ -438,10 +436,8 @@ def run_server(config: ServiceConfig) -> None:
     """Start the local loopback-only Uvicorn inference server."""
     if not isinstance(config, ServiceConfig):
         raise TypeError("config must be a ServiceConfig instance.")
-    if config.host not in ALLOWED_LOOPBACK_HOSTS:
-        raise ValueError(
-            "Service host must be a loopback address ('127.0.0.1', '::1', or 'localhost')."
-        )
+    if config.host != LOOPBACK_HOST:
+        raise ValueError("Service requires the IPv4 loopback address 127.0.0.1.")
     app = create_app(config)
     uvicorn.run(
         app,

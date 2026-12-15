@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { cleanShare, parseLinkedTarget } from '../../facebook-collector/src/linked-target.ts';
 import { host, limits, shareGrant, type Run } from './protocol.ts';
+import type { LocalServiceSettings } from './service-settings.ts';
+import { ServiceSettings } from './ServiceSettings.tsx';
 import { syntheticFixtures } from './synthetic-fixtures.ts';
 import {
   actionLabels,
@@ -26,9 +28,13 @@ import {
 import styles from './panel.module.css';
 
 export function AnalyzeForm({
+  serviceSettings,
+  onServiceSettingsChange,
   onError,
   onStartDemo,
 }: {
+  serviceSettings: LocalServiceSettings | null;
+  onServiceSettingsChange: (next: LocalServiceSettings | null) => void;
   onError: (message: string) => void;
   onStartDemo: (fixtureId: string, includeRepliesInAnalysis: boolean) => void;
 }) {
@@ -164,6 +170,11 @@ export function AnalyzeForm({
           {busy ? 'Preparing…' : 'Analyze'} <ArrowRight size={17} aria-hidden="true" />
         </button>
       </form>
+
+      <ServiceSettings
+        settings={serviceSettings}
+        onSettingsChange={onServiceSettingsChange}
+      />
 
       <section className={styles.demoSection} aria-label="Synthetic demonstration mode">
         <button
@@ -305,7 +316,7 @@ export function AnalyzingView({
       <p role="status" className={styles.subtitle}>
         {isDemo
           ? `Running predetermined mock analysis for "${title}" (${collectedCount} synthetic comments).`
-          : `Running classification and topic modeling on ${collectedCount} collected comments.`}
+          : `Running local NLP classification on ${collectedCount} collected comments via ${title}.`}
       </p>
       <button type="button" className={styles.secondaryBtn} onClick={onCancel}>
         Cancel analysis

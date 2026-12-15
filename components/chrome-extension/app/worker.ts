@@ -7,6 +7,9 @@ import { actionNames, host, type Run, validBatch, validOptions } from './protoco
 const dnr = chrome.declarativeNetRequest;
 const ruleIds = [1, 2];
 const alarm = 'collection-deadline';
+const loopbackHost = { origins: ['http://127.0.0.1/*'] };
+const serviceSettingsKey = 'nlpServiceSettings';
+const liveAnalysisKey = 'liveAnalysis';
 const read = async () => (await chrome.storage.session.get('run')).run as Run | undefined;
 const write = (run: Run) => chrome.storage.session.set({ run });
 const running = (run?: Run): run is Run => !!run && run.stage !== 'finished';
@@ -14,6 +17,7 @@ const allowed = () => chrome.permissions.contains(host);
 const panelUrl = chrome.runtime.getURL('index.html');
 const isPanelPage = (url?: string) => url === panelUrl || url === panelUrl + '?view=full';
 void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+void chrome.storage.session.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' }).catch(() => {});
 
 // Serialize transitions (including cancellation and tab events), never the collection loop.
 let tail = Promise.resolve();
@@ -56,6 +60,7 @@ async function finish(run: Run, result: CollectionResult) {
   run.collected = result.coverage.collected;
   run.result = result;
   try {
+    await chrome.storage.session.remove(liveAnalysisKey);
     await write(run);
   } catch {
     run.result = failed(run, 'result_too_large', 'Could not store the result. Try a smaller record budget.');
@@ -133,6 +138,7 @@ async function start(message: { url: string; authorizedUrl: string; foreground: 
     ...(share && { resolutionMs: resolvedAt - started }),
   };
   try {
+    await chrome.storage.session.remove(liveAnalysisKey);
     await write(run);
     await guard(run);
     await chrome.alarms.create(alarm, { when: run.deadline });
@@ -163,7 +169,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (isPanelPage(sender.url)) {
       if (message.type === 'start' && !run) return start(message);
       if (!run || run.id !== message.id) return false;
-      if (message.type === 'clear' && run.stage === 'finished') await chrome.storage.session.remove(['run', 'handoff']);
+      if (message.type === 'clear' && run.stage === 'finished') await chrome.storage.session.remove(['run', 'handoff', liveAnalysisKey]);
       else if (message.type === 'cancel' && running(run)) await cancel(run);
       else if (message.type === 'reconcile' && running(run)) await reconcile(run);
       else return false;
@@ -245,8 +251,11 @@ chrome.alarms.onAlarm.addListener(event => {
   });
 });
 chrome.permissions.onRemoved.addListener(() => void enqueue(async () => {
+  if (!await chrome.permissions.contains(loopbackHost)) {
+    await chrome.storage.session.remove([serviceSettingsKey, liveAnalysisKey]);
+  }
   if (await allowed()) return;
   const run = await read();
   if (running(run)) await stop(run, 'permission_lost', 'Facebook site access was revoked.');
-  else await chrome.storage.session.remove(['run', 'handoff']);
+  else await chrome.storage.session.remove(['run', 'handoff', liveAnalysisKey]);
 }));

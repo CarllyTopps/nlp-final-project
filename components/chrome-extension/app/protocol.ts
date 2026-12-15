@@ -4,6 +4,7 @@ export const host = { origins: ['https://www.facebook.com/*'] };
 export const shareGrant = { ...host, permissions: ['webRequest' as const] };
 export const actionNames = ['open_comments', 'load_comments', 'load_replies', 'show_original', 'expand_text', 'scroll_comments', 'verify_photo'];
 export const limits = { observationMs: 300_000, maxRecords: 2000, maxActions: 500 };
+export const defaultCollectionOptions = { observationMs: 90_000, maxRecords: 1000, maxActions: 200 };
 
 export interface ViewHandoff {
   runId: string;

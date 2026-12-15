@@ -81,7 +81,7 @@ function largeSyntheticRun(): Run {
   };
 }
 
-test('Phase 3 Comment Explorer handles 500 comments, search, filters, expansion, keyboard tabs, states, and 360x600 reflow', { timeout: 60000 }, async () => {
+test('Comment Explorer handles 500 comments, search, filters, expansion, keyboard tabs, states, and 360x600 reflow', { timeout: 60000 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), 'civiclens-explorer-'));
   try {
     const extension = join(temp, 'extension');
@@ -107,26 +107,34 @@ test('Phase 3 Comment Explorer handles 500 comments, search, filters, expansion,
       const hasHorizontalOverflow = () => panel.evaluate(() =>
         document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
 
-      // 1. Large 500-comment partial run on 360x600 viewport.
+      // 1. Large 500-comment run on 360x600 viewport shows simplified Overview without removed UI clutter.
       await setRun(largeSyntheticRun());
       await panel.getByRole('tab', { name: 'Overview' }).waitFor();
       assert.equal(await hasHorizontalOverflow(), false);
-      assert.match(await panel.locator('body').innerText(), /Partial collection/);
-      assert.match(await panel.locator('body').innerText(), /Analysis unavailable/);
-      // Primary next action should be visible in the initial 360x600 viewport.
-      const exploreBtn = panel.getByRole('button', { name: /Explore 500 comments/ });
-      const btnBox = await exploreBtn.boundingBox();
-      assert.ok(btnBox && btnBox.y + btnBox.height <= 600, `Explore button exceeded 600px fold: ${JSON.stringify(btnBox)}`);
 
-      // Keyboard navigation across Overview -> Comments -> Topics -> Overview.
+      const overviewBody = await panel.locator('body').innerText();
+      assert.match(overviewBody, /Comments collected/);
+      assert.match(overviewBody, /500/);
+      assert.doesNotMatch(overviewBody, /Partial collection|Local NLP service|Collection details|Synthetic demonstration mode/);
+
+      // Only Overview and Comments tabs exist (Topics tab removed).
+      assert.equal(await panel.getByRole('tab').count(), 2);
+      assert.equal(await panel.getByRole('tab', { name: /Topics/ }).count(), 0);
+
+      // Primary action and reply scope checkbox should be visible above the 600px fold.
+      const includeRepliesCheckbox = panel.getByRole('checkbox', { name: 'Include replies in analysis' });
+      assert.equal(await includeRepliesCheckbox.isChecked(), false);
+      const runAnalysisBtn = panel.getByRole('button', { name: 'Run analysis' });
+      const btnBox = await runAnalysisBtn.boundingBox();
+      assert.ok(btnBox && btnBox.y + btnBox.height <= 600, `Run analysis button exceeded 600px fold: ${JSON.stringify(btnBox)}`);
+
+      // Keyboard navigation cycles strictly between Overview and Comments.
       await panel.getByRole('tab', { name: 'Overview' }).focus();
       await panel.keyboard.press('ArrowRight');
       assert.equal(await panel.getByRole('tab', { name: /Comments/ }).getAttribute('aria-selected'), 'true');
       await panel.keyboard.press('ArrowRight');
-      assert.equal(await panel.getByRole('tab', { name: 'Topics' }).getAttribute('aria-selected'), 'true');
-      assert.match(await panel.locator('body').innerText(), /Topics unavailable/);
-      // Navigate back to Comments via button inside Topics.
-      await panel.getByRole('button', { name: /Browse 500 collected comments/ }).click();
+      assert.equal(await panel.getByRole('tab', { name: 'Overview' }).getAttribute('aria-selected'), 'true');
+      await panel.keyboard.press('ArrowLeft');
       assert.equal(await panel.getByRole('tab', { name: /Comments/ }).getAttribute('aria-selected'), 'true');
 
       // 2. Chunked rendering: only 40 cards rendered initially out of 500.
@@ -193,6 +201,8 @@ test('Phase 3 Comment Explorer handles 500 comments, search, filters, expansion,
         topLevel: { state: 'unknown', collected: 3 }, replies: { state: 'excluded', collected: 0 },
       };
       await setRun(topOnlyRun);
+      await panel.getByRole('button', { name: 'Run analysis' }).waitFor();
+      assert.equal(await panel.getByRole('checkbox', { name: 'Include replies in analysis' }).count(), 0);
       await panel.getByRole('tab', { name: /Comments/ }).click();
       assert.equal(await panel.getByRole('button', { name: 'Replies (Excluded)' }).isDisabled(), true);
       assert.equal(await hasHorizontalOverflow(), false);
@@ -207,6 +217,9 @@ test('Phase 3 Comment Explorer handles 500 comments, search, filters, expansion,
         topLevel: { state: 'incomplete', collected: 0 }, replies: { state: 'excluded', collected: 0 },
       };
       await setRun(emptyRun);
+      await panel.getByText('No comments were found on this post.').waitFor();
+      await panel.getByRole('button', { name: 'Analyze another post' }).waitFor();
+      await panel.getByRole('tab', { name: /Comments/ }).click();
       await panel.getByText('No eligible comments collected').waitFor();
 
       const failedRun = largeSyntheticRun();

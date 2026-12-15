@@ -1,62 +1,77 @@
 # Chrome extension
 
-Owns the browser experience for starting post analysis and reviewing classifications, discovered topics, and statistics. Show collection coverage and analysis availability alongside results.
+Owns the browser experience for starting post analysis and reviewing actionable suggestion classifications and summary statistics. Show collection coverage and analysis availability alongside results.
 
 - **Input:** a supported post reference from a user action and an analysis response.
 - **Output:** the analysis request and an understandable results or error view.
 
-Use synthetic responses from the [shared contracts](../../contracts/README.md) to work independently of collection and model training. The combination of browser permissions, transport, and deployment depends on the approved runtime design. The extension must keep service credentials out of its package.
+Use synthetic fixtures from the [shared contracts](../../contracts/README.md) to develop and test independently of live collection and model training. Model artifacts are kept outside public Git and bundled into the gitignored extension output at build time. The extension must keep service credentials out of its package.
 
 Review the [interface specification](../../docs/interface.md) and [approved phase plan](../../docs/roadmap.md). The [product specification](../../docs/requirements.md#approved-extension-scope-and-proposed-research-behavior) defines MVP scope.
 
 ## Native collector app
 
-The standalone popup harness below stays available. Build the new application from this directory with Node 24+.
+The standalone popup harness below stays available. End users need **zero terminal commands, Python installation, or local servers** once the built `dist-app` package is loaded in Chrome: classification runs entirely inside the browser via the bundled `EXP-10` model ([ADR 0002](../../docs/decisions/0002-runtime-placement.md), [ADR 0008](../../docs/decisions/0008-final-nlp-model-selection.md)).
+
+### Build and bundle the in-browser model (developers)
+
+Build the application from `components/chrome-extension` with Node 24+.
+
+1. *(Optional, if not already exported)* From the repository root, export the verified external frozen `EXP-10` checkpoint to an external JSON file outside public Git:
 
 ```powershell
+components/nlp-engine/.venv/Scripts/python.exe -m civiclens_nlp export-browser `
+  --checkpoint-dir "C:\path\to\external\checkpoints\exp-10" `
+  --output "C:\path\to\external\exp-10-browser.json" `
+  --expected-sha256 3832f5c2409e3ab860bf5f6c8e0ad32dd3aea1ff6d96095e01890f1361274378
+```
+
+2. From `components/chrome-extension`, point `CIVICLENS_BROWSER_MODEL_PATH` to the exported JSON artifact and build `dist-app`:
+
+```powershell
+$env:CIVICLENS_BROWSER_MODEL_PATH = "C:\path\to\external\exp-10-browser.json"
 npm ci
 npm run typecheck
 npm run build:app
 ```
 
-1. In Chrome 120+ open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select **dist-app**. The separate **dist** directory is the snapshot harness. After rebuilding use Reload on the correct card.
-2. Open CivicLens from the toolbar in the Chrome profile where you normally access the authorized source. Paste an HTTPS Facebook post permalink or a standard www.facebook.com/share/p/, /share/r/, or /share/v/ link. The app also accepts the bare facebook.com host and strips a single mibextid decoration. Approve a share only when authorization includes the Facebook-assigned underlying post.
-3. Choose **Include replies** only when authorized. Leave **Advanced settings** closed for automatic background collection. The app seeks an initial thread for up to 20 seconds after startup or opening. Once recognized it follows verified controls until a stall, cancellation, failure or safety ceiling (300 seconds, 500 actions or 2,000 records). These are development ceilings, independent of any displayed total. Select custom limits to override these budgets downward or use zero actions for observation only.
-4. Click **Analyze** to confirm permission to collect from this URL and its destination, including automatic loading. Grant Chrome access if prompted. The new tab uses this profile's existing browser session and stays inactive by default. Only select foreground troubleshooting explicitly. If Facebook requires authentication, sign in through Facebook separately before retrying.
-5. Watch counts and elapsed time, cancel if needed, or reopen the panel for the same run. Once finished, review the **Overview** dashboard (status, coverage caveats, collection counts, local NLP analysis status and model metadata, and collapsible **Collection details**), switch to **Comments** to search text or references, filter by top-level or replies or classification label, expand long comments, and follow reply-to-parent links across large batches, or open **Topics** for topic-modeling availability status. Use **Change post** (with session-clear confirmation) or **Clear results** to analyze another post. Results stay in trusted extension session storage until cleared, revoked or the session ends. Live Facebook runs never receive simulated demo labels or topics; when no local service is configured or reachable, analysis remains honestly unavailable or failed.
+`build-app.mjs` copies the external model JSON into the gitignored output at `dist-app/exp10-model.json`. In clean checkouts or CI where `CIVICLENS_BROWSER_MODEL_PATH` is not present, `npm run build:app` still succeeds (unit tests inject synthetic browser models directly), and live classification fails closed as unavailable until rebuilt with `exp10-model.json`.
+
+### Install and use in Chrome (zero terminal required for end users)
+
+1. In Chrome 120+ open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select **dist-app**. The separate **dist** directory is the snapshot harness. After rebuilding, use **Reload** on the correct card.
+2. Open CivicLens from the toolbar in the Chrome profile where you normally access the authorized source. Paste an HTTPS Facebook post permalink or a standard `www.facebook.com/share/p/`, `/share/r/`, or `/share/v/` link. The app also accepts the bare `facebook.com` host and strips a single `mibextid` decoration. Approve a share only when authorization includes the Facebook-assigned underlying post.
+3. Select **Include replies when available** only when authorized. Collection runs automatically in the background with built-in default budgets (90 seconds, 200 actions, or 1,000 records; protocol validation ceilings remain 300 seconds, 500 actions, or 2,000 records). The app seeks an initial thread for up to 20 seconds after startup or opening and stops on completion, stall, cancellation, failure, or budget ceiling.
+4. Click **Analyze** to start collection and grant Chrome Facebook site access if prompted. The background tab uses this profile's existing browser session. If Facebook requires authentication, sign in through Facebook separately before retrying.
+5. Watch collected counts and elapsed time, cancel if needed, or reopen the side panel for the same run. Once collection finishes, review the **Overview** tab and click **Run analysis** (optionally toggling **Include replies in analysis** when replies were collected; unchecked by default).
+6. Review the **Overview** summary card (actionable suggestions count and percentage, analyzed vs. other counts, proportional breakdown bar, and quick jump to actionable suggestions), or switch to **Comments** to search text or references (e.g., `c12`), filter by classification label (**All labels**, **Actionable**, **Other**, **Unanalyzed**) or comment type (**All**, **Top-level**, **Replies**), inspect confidence percentages, expand long comments, and follow reply-to-parent links across large batches. Use **Change post** (with session-clear confirmation) or **Clear results** to analyze another post. Results stay in trusted extension session storage until cleared, revoked, or the browser session ends, and no comment data leaves the device.
 
 In **Comments**, use **Show next** to reveal the next group of records in a large batch.
 
 ### Local classification
 
-Connect collected batches to the frozen `EXP-10` model ([ADR 0002](../../docs/decisions/0002-runtime-placement.md), [ADR 0008](../../docs/decisions/0008-final-nlp-model-selection.md)) through the local `127.0.0.1` FastAPI service without modifying the v1 `AnalysisProvider` contract:
+Built-in **pure in-browser inference** (`app/browser-analysis.ts`, `BrowserAnalysisProvider`) is the default v1 runtime for frozen `EXP-10` ([ADR 0002](../../docs/decisions/0002-runtime-placement.md), [ADR 0008](../../docs/decisions/0008-final-nlp-model-selection.md)):
 
-1. In `chrome://extensions`, copy the unpacked **CivicLens** extension ID from the `dist-app` card.
-2. Start the local inference service from the repository root with `--allowed-origin "chrome-extension://<extension-id>"` and a fresh random session token (`CIVICLENS_API_TOKEN`, 16+ ASCII characters) following the [NLP engine service instructions](../nlp-engine/README.md#4-local-loopback-only-fastapiuvicorn-inference-service-stage-5-adr-0002). Stop the service with `Ctrl+C` when finished.
-3. In the extension panel, open **Local analysis service** (`127.0.0.1` only), enter the port (default `8765`) and session token, and click **Save**. Grant the optional `http://127.0.0.1/*` host permission when prompted. Changing the port requires re-entering the token; **Forget** clears the token from trusted `chrome.storage.session`.
-4. Use **Check service** to verify `/health` and `/metadata` readiness (no token sent), then run live classification on a completed/partial batch. Large batches (up to the collector's 2,000-comment ceiling) are automatically chunked within the service's `maxComments` and `maxBodyBytes` bounds, validated against `validateAnalysisResult()` and frozen `EXP-10` metadata (`t = 0.335`, `confidenceCalibrated: true`), and displayed with `P(actionable)` confidence badges. `includeRepliesInAnalysis` defaults to `false`, and topic modeling remains explicitly `unavailable`.
+- Loads the bundled `dist-app/exp10-model.json` artifact lazily via `chrome.runtime.getURL('exp10-model.json')` and runs Stage 1/2 normalization, placeholder-safe Word `(1, 2)` and `char_wb (3, 5)` TF-IDF scoring, Platt sigmoid calibration, and threshold `t = 0.335` (`confidenceCalibrated: true`) with exact numerical parity to Python `EXP-10`.
+- Validates every request and result against the shared v1 `AnalysisProvider` / `AnalysisRequest` / `AnalysisResult` contract (`app/analysis-contract.ts`). If `exp10-model.json` is missing or unreadable, analysis fails closed as `unavailable` and never fabricates predictions.
+- `includeRepliesInAnalysis` defaults to `false`, and topic modeling remains explicitly `unavailable`. To keep the experience approachable for non-technical users, **Synthetic demonstration mode**, **Local analysis service settings**, **Advanced settings**, and the **Topics** tab are not shown in the default UI.
 
-### Synthetic demonstration mode (Phase 4)
+**Optional modular FastAPI/Uvicorn backend:** The Stage 5 loopback-only (`127.0.0.1`) Python FastAPI service ([NLP engine service instructions](../nlp-engine/README.md#4-local-loopback-only-fastapiuvicorn-inference-service-stage-5-adr-0002)) and `HttpAnalysisProvider` (`app/http-analysis.ts`) remain preserved in the codebase behind the same v1 `AnalysisProvider` contract for optional local Python execution, parity auditing, or future hosted deployments. If running that optional service locally with `--allowed-origin "chrome-extension://<extension-id>"`, copy the unpacked **CivicLens** extension ID from the `dist-app` card in `chrome://extensions`.
 
-From the idle side panel, expand **Synthetic demonstration mode** to preview the full analysis interface (**Overview** statistics and proportional charts, **Comments** classification badges and filters, and **Topics** groups with keywords, supporting comments, and unassigned suggestions) using predetermined synthetic Filipino, English, and Taglish fixtures.
+### Optional full-page analysis view
 
-- Six synthetic scenarios exercise full analysis (with partial collection and an optional reply-analysis scope toggle), zero actionable suggestions, insufficient suggestions for topic modeling, topic modeling failure (preserving classifications), classification failure (with retry and zero fabricated counts), and NLP unavailable.
-- A persistent **Synthetic demo** banner remains visible across all tabs. The mock provider only labels the in-memory batch registered for the selected fixture. Demo sessions stay in memory and do not overwrite live `chrome.storage.session` runs.
-
-### Optional full-page analysis view (Phase 5)
-
-From any completed result in the side panel (live collection or synthetic demo), click **Open in full view** to open `index.html?view=full` in a regular Chrome tab.
+From any completed result in the side panel, click **Open in full view** to open `index.html?view=full` in a regular Chrome tab.
 
 - Shares the exact active session via trusted `chrome.storage.session` (never placing comment text or post payloads in the URL) and never repeats Facebook collection.
-- Carries forward the active tab, search query, and filters into a wide split-pane workspace (two-column **Overview**, sticky filter rail in **Comments**, and split topic list + supporting comments in **Topics**).
+- Carries forward the active tab (**Overview** or **Comments**), search query, and filters into a wider workspace (wide **Overview** layout and sticky filter rail in **Comments**).
 - Pins the opened run ID so clearing or replacing the session shows an explicit **Session unavailable** or **A newer session is active** notice rather than silently swapping posts.
 
 ### Diagnostics and safety
 
 - Shares alone request optional `webRequest` permission. The worker checks one credential-free redirect without following it, then starts a separate guarded navigation to the verified permalink. If verification fails, supply the direct permalink. Resolution is bounded to ten seconds and included in elapsed time.
 - The approved tab opens at a canonical www.facebook.com permalink. The worker uses a temporary pair of declarative network rules for that tab's main document. Redirects, including benign alternate routes, can fail closed. The reader checks the navigation response, DOM access signals and thread identity. For numeric album photo links (`set=a.…`), the reader can perform a single non-navigating focus/hover check on the sidebar timestamp to verify a matching same-owner post permalink before accepting comments. A changed target, access gate or unverifiable batch invalidates records.
-- The `alarms` permission provides a deadline if Chrome freezes a tab or suspends the worker, and reopening the side panel reconciles active runs against the tab and document state. Navigation allows 15 seconds and the content run has a separate observation budget with a five-second handoff allowance. An interrupted document cannot resume. Retry in foreground after a timeout. Never retry through a restriction.
-- A recognized thread returns partial coverage. A stall or an action cap cannot establish a complete or empty thread. The payload guard rejects results above two million serialized UTF-16 code units rather than clipping comment bodies. Reduce the record limit on storage errors.
+- The `alarms` permission provides a deadline if Chrome freezes a tab or suspends the worker, and reopening the side panel reconciles active runs against the tab and document state. Navigation allows 15 seconds and the content run has a separate observation budget with a five-second handoff allowance. An interrupted document cannot resume; retry the run after a timeout. Never retry through a restriction.
+- A recognized thread returns partial coverage. A stall or an action cap cannot establish a complete or empty thread. The payload guard rejects results above two million serialized UTF-16 code units rather than clipping comment bodies.
 - First observation is the time from worker start of the run to receipt of the first positive count. Elapsed time ends at finalization. Permissions, manual input and cleanup are outside that interval. See the [native evaluation](native-evaluation.md) for evidence and limitations.
 
 ### Offline application checks
@@ -67,7 +82,7 @@ npm run test:app
 npm test
 ```
 
-The native test drives the bundled panel page as an extension tab in disposable Chromium, declares the intercepted origin on the temporary test copy, and serves local fixtures offline. It never clicks controls in the target. The final command independently builds and tests the legacy harness. Exercise toolbar behavior and the optional permission prompt separately in installed Chrome.
+The native test suite (`npm run test:app`) builds `dist-app`, verifies `BrowserAnalysisProvider` and normalization parity with synthetic browser model fixtures, and drives the bundled panel page as an extension tab in disposable Chromium using offline local fixtures (never clicking controls in a live target). The final command independently builds and tests the legacy harness. Exercise toolbar behavior and the optional permission prompt separately in installed Chrome.
 
 ## Collector test harness
 

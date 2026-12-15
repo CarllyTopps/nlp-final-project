@@ -13,6 +13,7 @@ from .api import API_TOKEN_ENV_VAR, ServiceConfig, run_server
 from .artifacts import load_checkpoint, save_checkpoint
 from .config import ExperimentConfig, ModelConfig, VectorizerConfig
 from .evaluate import canonical_post_groups, paired_cluster_bootstrap_diff
+from .export_browser import export_checkpoint_for_browser
 from .integrity import verify_source_integrity
 from .loader import load_training_bundle
 from .schema import ALLOWED_TEXT_COL, extract_modeling_inputs, extract_slice_metadata
@@ -219,6 +220,21 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_export_browser(args: argparse.Namespace) -> int:
+    """Export a verified linear TF-IDF + Platt sigmoid checkpoint to compact JSON for browser inference."""
+    try:
+        summary = export_checkpoint_for_browser(
+            args.checkpoint_dir,
+            args.output,
+            expected_sha256=args.expected_sha256,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        print(f"Export error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(summary, indent=2, sort_keys=True))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="civiclens-nlp",
@@ -377,6 +393,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum characters per individual comment (default: 10000).",
     )
     s.set_defaults(func=_cmd_serve)
+
+    e = sub.add_parser(
+        "export-browser",
+        help="Export a verified linear TF-IDF + Platt sigmoid checkpoint to JSON for in-browser inference.",
+    )
+    e.add_argument(
+        "--checkpoint-dir",
+        required=True,
+        help="External directory containing verified model.joblib and metadata.json.",
+    )
+    e.add_argument(
+        "--output",
+        required=True,
+        help="External output JSON file path (keep outside Git).",
+    )
+    e.add_argument(
+        "--expected-sha256",
+        default=None,
+        help="Optional pinned SHA-256 hex digest for model.joblib (fails closed on mismatch).",
+    )
+    e.set_defaults(func=_cmd_export_browser)
 
     return parser
 

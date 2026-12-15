@@ -4,8 +4,82 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
+import {
+  validateAnalysisRequest,
+  validateAnalysisResult,
+  type AnalysisRequest,
+  type AnalysisResult,
+} from '../app/analysis-contract.ts';
+import type { Run } from '../app/protocol.ts';
 
-test('Phase 4 Synthetic Demonstration Mode covers all analysis states, Overview, Comments, Topics, and strict separation', { timeout: 60000 }, async () => {
+function liveRun(id: string): Run {
+  const url = `https://www.facebook.com/agency/posts/${id}`;
+  return {
+    id,
+    target: { surface: 'regular', id, url },
+    options: { includeReplies: false, observationMs: 90_000, maxActions: 200, maxRecords: 1000 },
+    foreground: false,
+    automatic: true,
+    tabId: 12,
+    stage: 'finished',
+    started: 1000,
+    deadline: 91_000,
+    firstMs: 500,
+    elapsedMs: 1800,
+    collected: 1,
+    actions: 1,
+    result: {
+      schemaVersion: 1,
+      postRef: url,
+      surface: 'regular',
+      scope: { includeReplies: false },
+      status: 'partial',
+      comments: [
+        { commentRef: 'c1', parentRef: null, kind: 'top_level', text: 'Please repair the street lighting.' },
+      ],
+      coverage: {
+        collected: 1,
+        reportedEligibleTotal: null,
+        duplicatesSuppressed: 0,
+        skippedCandidates: 0,
+        topLevel: { state: 'unknown', collected: 1 },
+        replies: { state: 'excluded', collected: 0 },
+      },
+      issues: [{ code: 'coverage_unknown', message: 'Synthetic partial coverage.' }],
+    },
+  };
+}
+
+function syntheticDemoResult(postRef: string): AnalysisResult {
+  return {
+    schemaVersion: 1,
+    postRef,
+    source: 'synthetic_demo',
+    providerVersion: 'synthetic-demo-v1',
+    scope: { includeRepliesInAnalysis: false },
+    capabilities: { supportsConfidence: true, confidenceCalibrated: false },
+    status: 'complete',
+    counts: {
+      collected: 1,
+      analyzed: 1,
+      actionable: 1,
+      other: 0,
+      excludedByScope: 0,
+      unprocessed: 0,
+      actionableRate: 1,
+    },
+    classifications: [{ commentRef: 'c1', label: 'actionable', confidence: 0.91 }],
+    topics: {
+      status: 'unavailable',
+      reason: 'Topics are disabled.',
+      overlappingAssignments: false,
+      items: [],
+      unassignedCommentRefs: ['c1'],
+    },
+  };
+}
+
+test('Simplified idle UI removes Synthetic demonstration mode, Topics, and Local NLP clutter while blocking synthetic_demo leakage', { timeout: 60000 }, async () => {
   const temp = await mkdtemp(join(tmpdir(), 'civiclens-demo-'));
   try {
     const extension = join(temp, 'extension');
@@ -30,123 +104,71 @@ test('Phase 4 Synthetic Demonstration Mode covers all analysis states, Overview,
       const hasHorizontalOverflow = () => panel.evaluate(() =>
         document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
 
-      async function openDemo(buttonText: RegExp) {
-        const toggle = panel.getByRole('button', { name: 'Synthetic demonstration mode' });
-        if (await toggle.getAttribute('aria-expanded') !== 'true') {
-          await toggle.click();
-        }
-        await panel.getByRole('button', { name: buttonText }).click();
-      }
-
-      // 1. Full analysis scenario (infra-complete): observe Analysis in progress -> partial collection + 3 topics + 1 unassigned.
-      await panel.evaluate(() => {
-        (window as unknown as { __sawAnalyzing?: boolean }).__sawAnalyzing = false;
-        const obs = new MutationObserver(() => {
-          if (document.body.innerText.includes('Analyzing comments…')) {
-            (window as unknown as { __sawAnalyzing?: boolean }).__sawAnalyzing = true;
-            obs.disconnect();
-          }
-        });
-        obs.observe(document.body, { childList: true, subtree: true, characterData: true });
-      });
-      await openDemo(/Road & Drainage Advisory/);
-      await panel.getByRole('tab', { name: 'Overview' }).waitFor();
-      assert.equal(await panel.evaluate(() => (window as unknown as { __sawAnalyzing?: boolean }).__sawAnalyzing), true);
+      // 1. Idle form has only Facebook post URL, Include replies checkbox, and Analyze button.
+      await panel.getByRole('heading', { name: 'Analyze a Facebook post' }).waitFor();
+      await panel.locator('input[name="url"]').waitFor();
+      await panel.getByRole('checkbox', { name: 'Include replies when available' }).waitFor();
+      await panel.getByRole('button', { name: 'Analyze' }).waitFor();
+      assert.equal(await panel.locator('form input').count(), 2);
+      assert.equal(await panel.locator('form button').count(), 1);
       assert.equal(await hasHorizontalOverflow(), false);
 
-      // Persistent Synthetic Demo banner is visible and clearly labeled.
-      const banner = panel.getByRole('region', { name: 'Synthetic demonstration notice' });
-      assert.match(await banner.innerText(), /Synthetic demo/);
+      // Removed demo, topics, local service, and advanced controls must not appear.
+      assert.equal(await panel.getByRole('button', { name: /Synthetic demonstration mode/i }).count(), 0);
+      assert.equal(await panel.getByRole('button', { name: /Local NLP service/i }).count(), 0);
+      assert.equal(await panel.getByRole('button', { name: /Advanced settings/i }).count(), 0);
+      const idleText = await panel.locator('body').innerText();
+      assert.doesNotMatch(idleText, /Synthetic demonstration mode|Local NLP service|Advanced settings|Topics/);
 
-      // Overview stats reflect top-level default NLP scope (9 actionable / 14 analyzed = 64.3%, 4 replies excluded).
-      const overviewText = await panel.locator('[role="tabpanel"]').innerText();
-      assert.match(overviewText, /64\.3%/);
-      assert.match(overviewText, /14\s*Analyzed \(5 other\)/);
-      assert.match(overviewText, /4 replies excluded from NLP scope/);
-      assert.match(overviewText, /Drainage & flood mitigation/);
+      // 2. Runtime guard: a synthetic_demo snapshot injected into session storage must never attach to a live run.
+      const run = liveRun('live-guard-1');
+      const forgedSnapshot = {
+        runId: run.id,
+        configRevision: 'browser-exp10',
+        result: syntheticDemoResult(run.result!.postRef!),
+      };
+      await panel.evaluate(
+        ({ r, snapshot }) => chrome.storage.session.set({ run: r, liveAnalysis: snapshot }),
+        { r: run, snapshot: forgedSnapshot },
+      );
 
-      // Toggle reply inclusion in demo NLP analysis -> reconciles dynamically to 11 actionable / 18 analyzed (61.1%).
-      await banner.getByLabel('Include collected replies in demo NLP analysis').check();
-      await panel.getByText('61.1%').waitFor();
-      assert.match(await panel.locator('[role="tabpanel"]').innerText(), /18\s*Analyzed \(7 other\)/);
-
-      // Primary action jumps to Comments filtered to Actionable (11).
-      await panel.getByRole('button', { name: /Review 11 actionable suggestions/ }).click();
-      await panel.getByText('Showing 11 of 18 comments').waitFor();
-      assert.match(await panel.locator('article').first().innerText(), /Actionable/);
-      assert.match(await panel.locator('article').first().innerText(), /Demo score 0\./);
-
-      // Switch to Topics tab: 3 topics + 1 unassigned suggestion; jump to unassigned c13 in Comments.
-      await panel.getByRole('tab', { name: /Topics/ }).click();
-      await panel.getByText('3 topics from 11 actionable suggestions').waitFor();
-      await panel.getByText('Unassigned suggestions').waitFor();
-      assert.equal(await hasHorizontalOverflow(), false);
-
-      const unassignedSection = panel.getByRole('region', { name: 'Unassigned actionable suggestions' });
-      await unassignedSection.getByRole('button', { name: 'View in Comments' }).click();
-      await panel.getByText('Showing 18 of 18 comments').waitFor();
-      assert.equal(await panel.evaluate(() => document.activeElement?.id), 'comment-c13');
-
-      // Filter Comments by a specific topic from Topics tab.
-      await panel.getByRole('tab', { name: /Topics/ }).click();
-      await panel.getByRole('button', { name: 'Filter in Comments' }).first().click();
-      await panel.getByText('Topic: Drainage & flood mitigation').waitFor();
-      await panel.getByText('Showing 4 of 18 comments').waitFor();
-      await panel.getByRole('button', { name: 'Clear topic filter' }).click();
-      await panel.getByText('Showing 11 of 18 comments').waitFor();
-
-      // Exit demo cleanly returns to the live Analyze form.
-      await panel.getByRole('button', { name: 'Exit demo' }).click();
-      await panel.locator('[name=url]').waitFor();
-
-      // 2. Zero actionable scenario.
-      await openDemo(/Holiday Greeting Post/);
-      await panel.getByText('0.0%').waitFor();
-      await panel.getByRole('tab', { name: /Topics/ }).click();
-      await panel.getByText('No actionable suggestions detected').waitFor();
-      await panel.getByRole('button', { name: 'Exit demo' }).click();
-
-      // 3. Insufficient suggestions for topics (and no confidence scores shown when unsupported).
-      await openDemo(/Small Barangay Notice/);
-      await panel.getByRole('button', { name: /Review 2 actionable suggestions/ }).click();
-      await panel.getByText('Showing 2 of 7 comments').waitFor();
-      assert.doesNotMatch(await panel.locator('article').first().innerText(), /Demo score/);
-      await panel.getByRole('tab', { name: /Topics/ }).click();
-      await panel.getByText('Too few actionable suggestions for topics').waitFor();
-      await panel.getByRole('button', { name: 'Exit demo' }).click();
-
-      // 4. Topic modeling failed while classifications stay intact.
-      await openDemo(/Health Center Advisory/);
-      await panel.getByRole('button', { name: /Review 6 actionable suggestions/ }).waitFor();
-      await panel.getByRole('tab', { name: /Topics/ }).click();
-      await panel.getByRole('heading', { name: 'Topic modeling failed' }).waitFor();
-      await panel.getByRole('button', { name: /Review 6 actionable suggestions/ }).click();
-      await panel.getByText('Showing 6 of 9 comments').waitFor();
-      await panel.getByRole('button', { name: 'Exit demo' }).click();
-
-      // 5. Classification failure: zero fabricated counts, retry button present, comments browsable.
-      await openDemo(/Water Interruption Notice/);
-      await panel.getByText('Analysis failed').waitFor();
-      await panel.getByText('0 analyzed · Actionable rate unavailable').waitFor();
-      await panel.getByRole('button', { name: 'Retry analysis' }).waitFor();
-      await panel.getByRole('tab', { name: /Comments/ }).click();
-      await panel.getByText('Showing 6 of 6 comments').waitFor();
-      await panel.getByRole('button', { name: 'Exit demo' }).click();
-
-      // 6. NLP unavailable scenario.
-      await openDemo(/Road Reblocking Notice/);
-      await panel.getByText('Not connected').waitFor();
-      await panel.getByRole('tab', { name: /Topics/ }).click();
-      await panel.getByText('Topics unavailable').waitFor();
-      await panel.getByRole('button', { name: 'Exit demo' }).click();
-
-      // Ensure chrome.storage.session was never polluted by synthetic demo runs.
-      const stored = await panel.evaluate(async () => (await chrome.storage.session.get('run')).run);
-      assert.equal(stored, undefined);
+      await panel.getByRole('button', { name: 'Run analysis' }).waitFor();
+      await panel.waitForFunction(async () => (await chrome.storage.session.get('liveAnalysis')).liveAnalysis === undefined);
+      assert.equal(await panel.getByLabel('Analysis statistics').count(), 0);
+      assert.doesNotMatch(await panel.locator('body').innerText(), /Synthetic demo/);
     } finally {
       await context.close();
     }
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
+});
+
+test('Analysis contract prevents synthetic_demo results and forged fixture IDs from attaching to live batches', () => {
+  const run = liveRun('live-contract-1');
+  const batch = run.result!;
+
+  const liveRequest: AnalysisRequest = {
+    schemaVersion: 1,
+    batch,
+    scope: { includeRepliesInAnalysis: false },
+  };
+  assert.equal(validateAnalysisRequest(liveRequest), null);
+  assert.equal(
+    validateAnalysisResult(syntheticDemoResult(batch.postRef!), liveRequest),
+    'Synthetic demonstration results cannot be applied to live Facebook collections.',
+  );
+
+  const forgedFixtureRequest: AnalysisRequest = {
+    ...liveRequest,
+    fixtureId: 'infra-complete',
+  };
+  assert.equal(
+    validateAnalysisRequest(forgedFixtureRequest),
+    'Analysis fixture does not match the registered synthetic batch.',
+  );
+  assert.equal(
+    validateAnalysisResult(syntheticDemoResult(batch.postRef!), forgedFixtureRequest),
+    'Analysis fixture does not match the registered synthetic batch.',
+  );
 });

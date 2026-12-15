@@ -40,8 +40,12 @@ async function cleanup(run: Run) {
   if (run.documentId) await chrome.tabs.sendMessage(run.tabId, { type: 'cancel', id: run.id },
     { documentId: run.documentId }).catch(() => {});
   const tab = await chrome.tabs.get(run.tabId).catch(() => undefined);
+  const win = tab && typeof chrome.windows?.get === 'function'
+    ? await chrome.windows.get(tab.windowId).catch(() => undefined)
+    : undefined;
   // Never close a tab that the user has taken elsewhere.
-  const untouched = !run.foreground && !run.activated && !tab?.active;
+  const activeInFocusedWindow = Boolean(tab?.active && (win ? win.focused : true));
+  const untouched = !run.foreground && !run.activated && !activeInFocusedWindow;
   const currentUrl = tab?.pendingUrl ?? tab?.url;
   if (tab && (untouched || currentUrl === run.target.url || currentUrl === 'about:blank')) {
     await chrome.tabs.remove(run.tabId).catch(() => {});
@@ -130,7 +134,22 @@ async function start(message: { url: string; authorizedUrl: string; foreground: 
   const target = resolved.target;
   if (!target || !await allowed()) return false;
   const resolvedAt = Date.now();
-  const tab = await chrome.tabs.create({ url: 'about:blank', active: message.foreground });
+  let tab: chrome.tabs.Tab | undefined;
+  if (!message.foreground && typeof chrome.windows?.create === 'function') {
+    const win = await chrome.windows.create({
+      url: 'about:blank',
+      state: 'minimized',
+      focused: false,
+    }).catch(() => undefined);
+    tab = win?.tabs?.[0];
+    if (tab?.id === undefined) {
+      if (win?.id !== undefined) await chrome.windows.remove(win.id).catch(() => {});
+      tab = undefined;
+    }
+  }
+  if (!tab) {
+    tab = await chrome.tabs.create({ url: 'about:blank', active: message.foreground });
+  }
   if (tab.id === undefined) return false;
   const run: Run = {
     id: crypto.randomUUID(), target, options: message.options, tabId: tab.id, foreground: message.foreground,
@@ -229,10 +248,23 @@ chrome.tabs.onUpdated.addListener((id, changes) => {
     }
   });
 });
-chrome.tabs.onActivated.addListener(({ tabId }) => void enqueue(async () => {
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => void enqueue(async () => {
   const run = await read();
-  if (running(run) && run.tabId === tabId && !run.activated) await write({ ...run, activated: true });
+  if (!running(run) || run.tabId !== tabId || run.activated) return;
+  const win = typeof chrome.windows?.get === 'function'
+    ? await chrome.windows.get(windowId).catch(() => undefined)
+    : undefined;
+  if (!win || win.focused) await write({ ...run, activated: true });
 }));
+chrome.windows?.onFocusChanged?.addListener(windowId => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  void enqueue(async () => {
+    const run = await read();
+    if (!running(run) || run.activated) return;
+    const tab = await chrome.tabs.get(run.tabId).catch(() => undefined);
+    if (tab?.windowId === windowId && tab.active) await write({ ...run, activated: true });
+  });
+});
 chrome.tabs.onRemoved.addListener(id => void enqueue(async () => {
   const run = await read();
   if (running(run) && run.tabId === id) await stop(run, 'tab_closed', 'The collection tab was closed.');

@@ -1,12 +1,44 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
+import type { BrowserModelArtifact } from '../app/browser-analysis.ts';
 import { validBatch, type Run } from '../app/protocol.ts';
-import type { AnalysisRequest, AnalysisResult } from '../app/analysis-contract.ts';
+import { LIVE_ANALYSIS_STORAGE_KEY, type LiveAnalysisSnapshot } from '../app/service-settings.ts';
+
+function syntheticBrowserModel(): BrowserModelArtifact {
+  return {
+    schemaVersion: 1,
+    modelId: 'EXP-10',
+    providerVersion: 'civiclens-browser-exp10-synth',
+    normalizationVersion: 'civiclens-v2-parity-1',
+    modelSha256: 'a'.repeat(64),
+    decisionThreshold: 0.335,
+    confidenceCalibrated: true,
+    intercept: -0.2,
+    calibrator: { method: 'sigmoid', a: 1.0, b: 0.0 },
+    word: {
+      analyzer: 'word',
+      ngramRange: [1, 2],
+      sublinearTf: true,
+      weight: 1.0,
+      terms: ['pakiayos', 'traffic', 'light', 'traffic light', 'sana', 'maaksyunan', 'salamat', 'maraming salamat'],
+      idf: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+      coef: [0.6, 0.6, 0.6, 0.6, 0.6, 0.6, -0.8, -0.8],
+    },
+    charWb: {
+      analyzer: 'char_wb',
+      ngramRange: [3, 5],
+      sublinearTf: true,
+      weight: 1.0,
+      terms: [' paki', 'traff', 'salam', 'maram'],
+      idf: [1.0, 1.0, 1.0, 1.0],
+      coef: [0.5, 0.5, -0.5, -0.5],
+    },
+  };
+}
 
 function stage7Run(id: string): Run {
   const url = 'https://www.facebook.com/synthetic/posts/' + id;
@@ -48,29 +80,21 @@ function stage7Run(id: string): Run {
   };
 }
 
-test('Stage 7 E2E: offline recovery, 401 token recovery, full-page view, and console/URL privacy',
+test('Stage 7 E2E: zero-setup in-browser inference, missing-model 404 retry, full view, and privacy',
   { timeout: 60000 }, async () => {
-    const port = 18767;
-    const origin = 'http://127.0.0.1:' + port;
-    const badToken = 'wrong-' + randomBytes(16).toString('hex');
-    const goodToken = 'valid-' + randomBytes(16).toString('hex');
-    const version = 'civiclens-nlp-0.1.0-EXP-10';
+    const syntheticModel = syntheticBrowserModel();
     const root = await mkdtemp(join(tmpdir(), 'civiclens-stage7-'));
 
     try {
       const extDir = join(root, 'extension');
       await cp('dist-app', extDir, { recursive: true });
-      const manifestPath = join(extDir, 'manifest.json');
-      const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-      const loopback = 'http://127.0.0.1/*';
-      assert.ok(manifest.optional_host_permissions.includes(loopback));
-      manifest.host_permissions = [loopback];
-      manifest.optional_host_permissions = manifest.optional_host_permissions.filter((h: string) => h !== loopback);
-      await writeFile(manifestPath, JSON.stringify(manifest));
+      // Remove any locally bundled weights so CI and local runs both verify intercepted synthetic artifacts.
+      await rm(join(extDir, 'exp10-model.json'), { force: true });
 
       const context = await chromium.launchPersistentContext(join(root, 'profile'), {
         channel: 'chromium',
         offline: true,
+        serviceWorkers: 'allow',
         args: ['--disable-extensions-except=' + extDir, '--load-extension=' + extDir],
       });
 
@@ -83,154 +107,157 @@ test('Stage 7 E2E: offline recovery, 401 token recovery, full-page view, and con
 
         const consoleLogs: string[] = [];
         const pageErrors: string[] = [];
-        panel.on('console', msg => consoleLogs.push(msg.text()));
-        panel.on('pageerror', err => pageErrors.push(err.message));
+        const attachPageListeners = (page: typeof panel) => {
+          page.on('console', msg => consoleLogs.push(msg.text()));
+          page.on('pageerror', err => pageErrors.push(err.message));
+        };
+        attachPageListeners(panel);
+        context.on('page', attachPageListeners);
 
-        let serviceOnline = false;
         const externalOrigins: string[] = [];
-
         await context.route(/^https?:/, async route => {
-          const req = route.request();
-          const url = new URL(req.url());
-          if (url.origin !== origin) {
-            externalOrigins.push(url.origin);
-            return route.abort();
-          }
-          if (!serviceOnline) {
-            return route.abort('connectionrefused');
-          }
-          if (url.pathname === '/health') {
+          externalOrigins.push(new URL(route.request().url()).origin);
+          return route.abort();
+        });
+
+        let modelAvailable = false;
+        let modelFetchCount = 0;
+        await context.route('**/exp10-model.json', async route => {
+          modelFetchCount += 1;
+          if (!modelAvailable) {
             return route.fulfill({
-              json: { schemaVersion: 1, status: 'ok', ready: true, modelLoaded: true },
+              status: 404,
+              contentType: 'text/plain',
+              body: 'Not Found',
             });
           }
-          if (url.pathname === '/metadata') {
-            return route.fulfill({
-              json: {
-                schemaVersion: 1,
-                modelId: 'EXP-10',
-                providerVersion: version,
-                modelSha256: '3832f5c2409e3ab860bf5f6c8e0ad32dd3aea1ff6d96095e01890f1361274378',
-                normalizationVersion: 'civiclens-v2-parity-1',
-                decisionThreshold: 0.335,
-                thresholdPolicy: 'oof_f1',
-                calibrationMethod: 'sigmoid',
-                capabilities: { supportsConfidence: true, confidenceCalibrated: true },
-                defaults: { includeRepliesInAnalysis: false },
-                limits: { maxComments: 1000, maxCommentChars: 10000, maxBodyBytes: 1048576 },
-              },
-            });
-          }
-          assert.equal(url.pathname, '/v1/analyze');
-          const tokenHeader = req.headers()['x-civiclens-token'];
-          if (tokenHeader !== goodToken) {
-            return route.fulfill({
-              status: 401,
-              json: { code: 'unauthorized', message: 'Missing or invalid authentication token.' },
-            });
-          }
-          const input: AnalysisRequest = req.postDataJSON();
-          assert.equal(input.scope.includeRepliesInAnalysis, false);
-          const result: AnalysisResult = {
-            schemaVersion: 1,
-            postRef: input.batch.postRef,
-            scope: input.scope,
-            status: 'complete',
-            source: 'model',
-            providerVersion: version,
-            capabilities: { supportsConfidence: true, confidenceCalibrated: true },
-            counts: {
-              collected: 3,
-              analyzed: 2,
-              actionable: 1,
-              other: 1,
-              actionableRate: 0.5,
-              unprocessed: 0,
-              excludedByScope: 1,
-            },
-            classifications: [
-              { commentRef: 'c1', label: 'actionable', confidence: 0.8123 },
-              { commentRef: 'c2', label: 'other', confidence: 0.0912 },
-            ],
-            topics: {
-              status: 'unavailable',
-              reason: 'Topic modeling is not yet enabled in the classification foundation.',
-              items: [],
-              overlappingAssignments: false,
-              unassignedCommentRefs: ['c1'],
-            },
-          };
-          return route.fulfill({ json: result });
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify(syntheticModel),
+          });
         });
 
         await panel.goto(`chrome-extension://${extHost}/index.html`);
         const btn = (name: string | RegExp) => panel.getByRole('button', { name });
 
-        // 1. Save settings with badToken while service is offline
-        await btn(/Local NLP service/).click();
-        await panel.getByLabel('Loopback port').fill(String(port));
-        await panel.getByLabel('Session token').fill(badToken);
-        await btn('Save settings').click();
-        await panel.getByText(/Saved for 127/).waitFor();
+        // 0. Simplified landing UI: zero-setup, no technical/demo/local-service controls
+        await panel.getByRole('heading', { name: 'Analyze a Facebook post' }).waitFor();
+        const landingBody = await panel.locator('body').innerText();
+        assert.doesNotMatch(landingBody, /Synthetic demonstration|Local NLP service|Advanced settings/i);
+        await panel.getByText('Runs locally in your browser · No data leaves your device').waitFor();
 
-        // Seed collected run
+        // Seed collected batch
         const run = stage7Run('701');
         assert.ok(validBatch(run.result!, run));
         await panel.evaluate(r => chrome.storage.session.set({ run: r }), run);
+        await panel.getByLabel('Ready to analyze').waitFor();
+        assert.equal(await panel.getByRole('tab', { name: /Topics/i }).count(), 0);
 
-        // 2. Service offline -> honest unavailable state
-        await btn('Run local NLP analysis').click();
-        await panel.getByText(/local analysis service is unavailable/i).first().waitFor();
+        // 1. Missing model (404) -> graceful unavailable degradation without crashing, retry stays available
+        await btn('Run analysis').click();
+        await panel.waitForFunction(
+          async ({ key, runId }) => {
+            const data = await chrome.storage.session.get(key);
+            const snap = data[key] as LiveAnalysisSnapshot | undefined;
+            return snap?.runId === runId && snap?.result?.status === 'unavailable';
+          },
+          { key: LIVE_ANALYSIS_STORAGE_KEY, runId: run.id },
+        );
+        assert.equal(modelFetchCount, 1);
+        const unavailableSnapshot = await panel.evaluate(async key => {
+          const data = await chrome.storage.session.get(key);
+          return data[key] as LiveAnalysisSnapshot;
+        }, LIVE_ANALYSIS_STORAGE_KEY);
+        assert.equal(unavailableSnapshot.result.status, 'unavailable');
+        assert.equal(unavailableSnapshot.result.source, 'none');
+        assert.equal(unavailableSnapshot.result.counts.analyzed, 0);
+        assert.equal(unavailableSnapshot.result.issue?.code, 'nlp_unavailable');
+        assert.match(unavailableSnapshot.result.issue?.message ?? '', /could not be loaded/i);
         assert.equal(await panel.getByLabel('Analysis statistics').count(), 0);
+        await panel.getByLabel('Ready to analyze').waitFor();
 
-        // 3. Service online with wrong token -> clean 401 failure, zero token echo
-        serviceOnline = true;
-        await btn('Run local NLP analysis').click();
-        await panel.getByText(/rejected the token/i).first().waitFor();
-        const bodyAfter401 = await panel.locator('body').innerText();
-        assert.ok(!bodyAfter401.includes(badToken), '401 UI must never echo the token');
-
-        // 4. Update to valid token -> re-run succeeds with EXP-10 metadata
-        await btn(/Local NLP service/).click();
-        await panel.getByLabel('Session token').fill(goodToken);
-        await btn('Save settings').click();
-        await panel.getByText(/Saved for 127/).waitFor();
-        await btn('Run local NLP analysis').click();
+        // 2. Retry once synthetic model is available -> Overview shows actionable suggestions
+        modelAvailable = true;
+        await btn(/^(?:Run|Retry) analysis$/).click();
         await panel.getByLabel('Analysis statistics').waitFor();
-        await panel.getByText('Model EXP-10').first().waitFor();
-        await panel.getByText('Threshold 0.335').first().waitFor();
-        await panel.getByText('Calibrated P(actionable)').first().waitFor();
+        assert.equal(modelFetchCount, 2);
+        const overviewCard = await panel.getByLabel('Analysis statistics').innerText();
+        assert.match(overviewCard, /Actionable suggestions/);
+        assert.match(overviewCard, /50\.0%/);
+        assert.match(overviewCard, /Actionable \(1\)/);
+        assert.match(overviewCard, /Other \(1\)/);
+        await btn('View 1 actionable suggestion').waitFor();
+        assert.equal(await panel.getByRole('tab', { name: /Topics/i }).count(), 0);
 
-        // 5. Open full-page view (index.html?view=full) and verify shared session + URL privacy
-        const fullPage = await context.newPage();
+        // 3. Comments tab -> friendly "XX% confidence" badges, no "Excluded from NLP"
+        await panel.getByRole('tab', { name: /Comments/ }).click();
+        await panel.getByText('Showing 3 of 3 comments').waitFor();
+        const c1Text = await panel.locator('#comment-c1').innerText();
+        const c2Text = await panel.locator('#comment-c2').innerText();
+        const c3Text = await panel.locator('#comment-c3').innerText();
+        assert.match(c1Text, /Actionable/);
+        assert.match(c1Text, /\b\d{1,3}% confidence\b/);
+        assert.match(c1Text, /85% confidence/);
+        assert.match(c2Text, /Other/);
+        assert.match(c2Text, /\b\d{1,3}% confidence\b/);
+        assert.match(c2Text, /12% confidence/);
+        assert.match(c3Text, /Not analyzed/);
+        assert.match(c3Text, /Reply/);
+
+        const commentsBody = await panel.locator('body').innerText();
+        assert.ok(!commentsBody.includes('Excluded from NLP'), 'Comments UI must not show "Excluded from NLP"');
+        assert.ok(!commentsBody.includes('P(actionable)'), 'Comments UI must not show technical P(actionable) label');
+
+        // 4. Open in full view -> Full View shares cached analysis without recollecting or refetching model
+        const fullPagePromise = context.waitForEvent('page');
+        await btn('Open in full view').click();
+        const fullPage = await fullPagePromise;
         fullPage.setDefaultTimeout(8000);
         await fullPage.setViewportSize({ width: 1280, height: 800 });
-        fullPage.on('console', msg => consoleLogs.push(msg.text()));
-        fullPage.on('pageerror', err => pageErrors.push(err.message));
 
-        await fullPage.goto(`chrome-extension://${extHost}/index.html?view=full`);
+        await fullPage.getByText('Full View', { exact: true }).waitFor();
+        assert.equal(new URL(fullPage.url()).search, '?view=full');
+        assert.equal(await fullPage.getByRole('tab', { name: /Comments/ }).getAttribute('aria-selected'), 'true');
+        await fullPage.getByText('Showing 3 of 3 comments').waitFor();
+        const fullCommentsBody = await fullPage.locator('body').innerText();
+        assert.match(fullCommentsBody, /85% confidence/);
+        assert.match(fullCommentsBody, /12% confidence/);
+        assert.ok(!fullCommentsBody.includes('Excluded from NLP'));
+
+        await fullPage.getByRole('tab', { name: 'Overview' }).click();
         await fullPage.getByLabel('Analysis statistics').waitFor();
-        await fullPage.getByText('Model EXP-10').first().waitFor();
-        await fullPage.getByRole('tab', { name: /Comments/ }).click();
-        await fullPage.getByText(/P\(actionable\) 0\.81/).first().waitFor();
-        await fullPage.getByRole('tab', { name: 'Topics' }).click();
-        await fullPage.getByText('Topics unavailable', { exact: true }).first().waitFor();
+        assert.match(await fullPage.getByLabel('Analysis statistics').innerText(), /Actionable suggestions/);
+        assert.equal(await fullPage.getByRole('tab', { name: /Topics/i }).count(), 0);
+        // Full view reused cached session analysis without re-fetching the model or touching external URLs.
+        assert.equal(modelFetchCount, 2);
 
-        // URL must never contain comment text or token
-        const fullUrl = fullPage.url();
-        for (const sensitive of [goodToken, badToken, 'Pakiayos', 'traffic light', 'Maraming salamat']) {
-          assert.ok(!fullUrl.includes(sensitive), `Full-page URL leaked sensitive value: ${sensitive}`);
+        // 5. URL, console, pageerror, network, and storage privacy audit
+        const sensitiveValues = [
+          'Pakiayos',
+          'traffic light',
+          'Maraming salamat',
+          'Sana maaksyunan',
+          'x-civiclens-token',
+          'CIVICLENS_API_TOKEN',
+        ];
+        for (const pageUrl of [panel.url(), fullPage.url()]) {
+          for (const sensitive of sensitiveValues) {
+            assert.ok(!pageUrl.toLowerCase().includes(sensitive.toLowerCase()),
+              `Extension URL leaked sensitive value: ${sensitive}`);
+          }
         }
-
-        // Console / pageerror / storage privacy audit
         assert.deepEqual(pageErrors, []);
         assert.deepEqual(externalOrigins, []);
-        const combinedLogs = consoleLogs.join('\n');
-        for (const sensitive of [goodToken, badToken, 'Pakiayos po ang traffic light', 'Maraming salamat']) {
-          assert.ok(!combinedLogs.includes(sensitive), `Console leaked sensitive value: ${sensitive}`);
+        const combinedLogs = consoleLogs.join('\n').toLowerCase();
+        for (const sensitive of sensitiveValues) {
+          assert.ok(!combinedLogs.includes(sensitive.toLowerCase()),
+            `Console leaked sensitive value: ${sensitive}`);
         }
         const localPersisted = await panel.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).length);
         assert.equal(localPersisted, 0);
+        const sessionKeys = await panel.evaluate(async () => Object.keys(await chrome.storage.session.get(null)));
+        assert.ok(!sessionKeys.includes('nlpServiceSettings'), 'Pure browser flow must not persist service credentials');
 
         await fullPage.close();
       } finally {

@@ -1,12 +1,10 @@
 import React, { memo, useDeferredValue, useEffect, useMemo } from 'react';
-import { CornerDownRight, Search, Tag, X } from 'lucide-react';
+import { CornerDownRight, Search, X } from 'lucide-react';
 import type { CommentRecord } from '../../facebook-collector/src/contracts.ts';
 import type {
   AnalysisResult,
   CommentClassification,
-  DiscoveredTopic,
 } from './analysis-contract.ts';
-import { formatConfidenceBadge } from './service-settings.ts';
 import {
   filterIndexedComments,
   needsExpansion,
@@ -18,6 +16,14 @@ import {
 import styles from './panel.module.css';
 
 export const CHUNK_SIZE = 40;
+
+function formatFriendlyConfidence(confidence: number): { text: string; title: string } {
+  const pct = Math.round(confidence * 100);
+  return {
+    text: `${pct}% confidence`,
+    title: `Actionable likelihood: ${pct}%`,
+  };
+}
 
 const CommentRow = memo(function CommentRow({
   comment,
@@ -45,7 +51,7 @@ const CommentRow = memo(function CommentRow({
   const long = needsExpansion(comment.text);
   const displayText = long && !expanded ? truncateComment(comment.text) : comment.text;
   const scoreBadge = classification?.confidence !== undefined
-    ? formatConfidenceBadge(classification.confidence, analysis)
+    ? formatFriendlyConfidence(classification.confidence)
     : null;
 
   return (
@@ -63,7 +69,7 @@ const CommentRow = memo(function CommentRow({
             {classification.label === 'actionable' ? 'Actionable' : 'Other'}
           </span>
         ) : analysisComplete ? (
-          <span className={styles.excludedTag}>Excluded from NLP</span>
+          <span className={styles.excludedTag}>Not analyzed</span>
         ) : null}
         {scoreBadge && (
           <span className={styles.scoreTag} title={scoreBadge.title}>
@@ -118,7 +124,6 @@ export function CommentsTab({
   query,
   kind,
   labelFilter,
-  activeTopic,
   expandedRefs,
   visibleCount,
   highlightedRef,
@@ -127,7 +132,6 @@ export function CommentsTab({
   onQueryChange,
   onKindChange,
   onLabelFilterChange,
-  onClearTopicFilter,
   onToggleExpand,
   onVisibleCountChange,
   onJumpToParent,
@@ -142,7 +146,6 @@ export function CommentsTab({
   query: string;
   kind: KindFilter;
   labelFilter: LabelFilter;
-  activeTopic: DiscoveredTopic | null;
   expandedRefs: ReadonlySet<string>;
   visibleCount: number;
   highlightedRef: string | null;
@@ -151,20 +154,15 @@ export function CommentsTab({
   onQueryChange: (next: string) => void;
   onKindChange: (next: KindFilter) => void;
   onLabelFilterChange: (next: LabelFilter) => void;
-  onClearTopicFilter: () => void;
   onToggleExpand: (ref: string) => void;
   onVisibleCountChange: (updater: (prev: number) => number) => void;
   onJumpToParent: (parentRef: string) => void;
   onFinishJump: (ref: string) => void;
 }) {
   const deferredQuery = useDeferredValue(query);
-  const topicRefs = useMemo(
-    () => (activeTopic ? new Set(activeTopic.commentRefs) : null),
-    [activeTopic],
-  );
   const filtered = useMemo(
-    () => filterIndexedComments(index, deferredQuery, kind, labelFilter, classifications, topicRefs),
-    [index, deferredQuery, kind, labelFilter, classifications, topicRefs],
+    () => filterIndexedComments(index, deferredQuery, kind, labelFilter, classifications, null),
+    [index, deferredQuery, kind, labelFilter, classifications],
   );
   useEffect(() => {
     if (!pendingJumpRef) return;
@@ -189,14 +187,12 @@ export function CommentsTab({
   const unanalyzedCount = analysis.counts.excludedByScope + analysis.counts.unprocessed;
   const hasFilters = query.trim().length > 0
     || kind !== 'all'
-    || labelFilter !== 'all'
-    || activeTopic !== null;
+    || labelFilter !== 'all';
 
   function resetAllFilters() {
     onQueryChange('');
     onKindChange('all');
     onLabelFilterChange('all');
-    onClearTopicFilter();
   }
 
   if (total === 0) {
@@ -306,21 +302,6 @@ export function CommentsTab({
             {includeReplies ? `Replies (${repliesCount})` : 'Replies (Excluded)'}
           </button>
         </div>
-
-        {activeTopic && (
-          <div className={styles.activeTopicChip} role="status">
-            <Tag size={13} aria-hidden="true" />
-            <span>Topic: {activeTopic.label}</span>
-            <button
-              type="button"
-              className={styles.clearTopicBtn}
-              aria-label="Clear topic filter"
-              onClick={onClearTopicFilter}
-            >
-              <X size={13} aria-hidden="true" />
-            </button>
-          </div>
-        )}
 
         <div className={styles.countBar} role="status" aria-live="polite">
           <span>

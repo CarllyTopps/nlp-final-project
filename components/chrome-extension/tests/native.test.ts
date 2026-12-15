@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
-import { host, shareGrant, type Run } from '../app/protocol.ts';
+import { defaultCollectionOptions, host, shareGrant, type Run } from '../app/protocol.ts';
 
 const reel = 'https://www.facebook.com/reel/404';
 const photo = 'https://www.facebook.com/photo/?fbid=202&set=a.882';
@@ -30,7 +30,7 @@ const article = (reply = false) => '<article role="article" aria-label="' + (rep
   ' by Synthetic"><div dir="auto">Buses po</div><a href="/reel/404?comment_id=1' +
   (reply ? '&amp;reply_comment_id=2' : '') + '">1h</a></article>';
 
-test('native MV3 collection from only a URL, with no browser actions on the target by the test', { timeout: 90000 }, async t => {
+test('native MV3 collection from only a URL, with no browser actions on the target by the test', { timeout: 150000 }, async t => {
   const temp = await mkdtemp(join(tmpdir(), 'civiclens-native-'));
   try {
     const extension = join(temp, 'extension');
@@ -71,10 +71,12 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
       });
       const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
       const panel = context.pages()[0];
-      panel.setDefaultTimeout(10000);
+      panel.setDefaultTimeout(20000);
       panel.on('pageerror', err => t.diagnostic(err.message));
       await panel.setViewportSize({ width: 360, height: 600 });
       await panel.goto('chrome-extension://' + new URL(worker.url()).hostname + '/index.html');
+      const panelWindowId = await panel.evaluate(async () => (await chrome.windows.getCurrent()).id);
+      assert.ok(panelWindowId !== undefined);
       const state = () => panel.evaluate(async () => (await chrome.storage.session.get('run')).run as Run);
       async function firstObservation() {
         for (let attempt = 0; attempt < 100; attempt++) {
@@ -86,14 +88,9 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
         assert.fail('The panel did not receive any records.');
       }
       t.diagnostic('Chromium ' + context.browser()?.version());
-      async function start(background = false, replies = false, maxActions = 2, url = reel) {
+      async function start(url = reel, replies = false) {
         await panel.locator('[name=url]').fill(url);
         if (replies) await panel.locator('[name=replies]').check();
-        await panel.locator('summary').click();
-        if (!background) await panel.locator('[name=foreground]').check();
-        await panel.locator('[name=manual]').check();
-        await panel.locator('[name=actions]').fill(String(maxActions));
-        await panel.locator('[name=seconds]').fill('6');
         await panel.getByRole('button', { name: 'Analyze' }).click();
       }
       async function finish() {
@@ -113,51 +110,67 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
         assert.equal(await state(), undefined);
         assert.equal(await panel.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).length), 0);
         assert.equal(await panel.evaluate(async id => (await chrome.tabs.query({})).some(tab => tab.id === id), run.tabId), false);
+        assert.equal(await panel.evaluate(async winId => (await chrome.windows.getAll()).every(win => win.id === winId), panelWindowId), true);
         return run.result;
       }
+      assert.equal(await panel.locator('summary, [name=foreground], [name=manual], [name=actions], [name=seconds]').count(), 0);
       await panel.locator('[name=url]').fill('https://www.facebook.com/share/v/Token/?next=outside');
       await panel.getByRole('button', { name: 'Analyze' }).click();
       await panel.getByRole('alert').waitFor();
       assert.equal(requests.length, 0);
 
-      await panel.locator('[name=url]').fill(reel);
-      await panel.getByRole('button', { name: 'Analyze' }).click();
+      await start();
       const defaults = await firstObservation();
-      assert.ok(defaults.automatic && !defaults.foreground && defaults.options.maxRecords > 100);
+      assert.ok(defaults.automatic && !defaults.foreground && !defaults.activated);
+      assert.deepEqual(defaults.options, { ...defaultCollectionOptions, includeReplies: false });
+      const defaultPlacement = await panel.evaluate(async (tabId) => {
+        const tab = await chrome.tabs.get(tabId);
+        const win = await chrome.windows.get(tab.windowId);
+        return { windowId: tab.windowId, focused: win.focused };
+      }, defaults.tabId);
+      assert.notEqual(defaultPlacement.windowId, panelWindowId);
+      assert.equal(defaultPlacement.focused, false);
+      assert.equal(await panel.evaluate(async ({ winId, tabId }) =>
+        (await chrome.tabs.query({ windowId: winId })).some(tab => tab.id === tabId),
+        { winId: panelWindowId, tabId: defaults.tabId }), false);
       assert.equal(await panel.evaluate(() => document.visibilityState), 'visible');
       await panel.getByRole('button', { name: 'Cancel collection' }).click();
       assert.equal((await finish()).issues[0].code, 'cancelled');
 
-      for (const background of [false, true]) {
-        await start(background);
-        const run = await firstObservation();
-        assert.ok(run.firstMs !== null);
-        const active = await panel.evaluate(async tabId => (await chrome.tabs.get(tabId)).active, run.tabId);
-        assert.equal(active, !background);
-        const rules = await panel.evaluate(() => chrome.declarativeNetRequest.getSessionRules());
-        assert.equal(rules.length, 2);
-        assert.ok(rules.every(rule => rule.condition.tabIds?.length === 1 && rule.condition.tabIds[0] === run.tabId));
-        assert.equal(await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'cancel', id: 'stale' })), false);
-        const result = await finish();
-        assert.equal(result.status, 'partial', JSON.stringify(result.issues));
-        assert.equal(result.issues[0].code, 'action_limit');
-        assert.deepEqual(result.comments.map(c => c.text), ['First', 'Next batch']);
-        assert.equal(result.coverage.duplicatesSuppressed, 1);
-      }
+      await start();
+      const run = await firstObservation();
+      assert.ok(run.firstMs !== null && !run.foreground && !run.activated);
+      const placement = await panel.evaluate(async (tabId) => {
+        const tab = await chrome.tabs.get(tabId);
+        const win = await chrome.windows.get(tab.windowId);
+        return { windowId: tab.windowId, focused: win.focused };
+      }, run.tabId);
+      assert.notEqual(placement.windowId, panelWindowId);
+      assert.equal(placement.focused, false);
+      const rules = await panel.evaluate(() => chrome.declarativeNetRequest.getSessionRules());
+      assert.equal(rules.length, 2);
+      assert.ok(rules.every(rule => rule.condition.tabIds?.length === 1 && rule.condition.tabIds[0] === run.tabId));
+      assert.equal(await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'cancel', id: 'stale' })), false);
+      const result = await finish();
+      assert.equal(result.status, 'partial', JSON.stringify(result.issues));
+      assert.equal(result.issues[0].code, 'collection_stalled');
+      assert.deepEqual(result.comments.map(c => c.text), ['First', 'Next batch']);
+      assert.equal(result.coverage.duplicatesSuppressed, 1);
+
       html = await fixture('numbered-reel');
-      await start(true, false, 1);
+      await start();
       const media = await finish();
       assert.equal(media.comments.length, 6);
       assert.equal(media.coverage.skippedCandidates, 3);
       assert.equal(media.comments[0].text, 'Ayusin po.\nPlease fix the road. 🙏🏽');
       html = '<main>' + article() + '<button id="load">View 1 reply</button></main>' +
         '<script>document.querySelector("button").onclick=function(){this.outerHTML=' + JSON.stringify(article(true)) + '}</script>';
-      await start(true, true, 1);
+      await start(reel, true);
       const replies = await finish();
       assert.deepEqual(replies.comments.map(c => c.parentRef), [null, 'c1']);
 
       html = '<main>' + article() + '</main>';
-      await start(true);
+      await start();
       await firstObservation();
       await panel.reload();
       await panel.getByRole('button', { name: 'Cancel collection' }).click();
@@ -167,7 +180,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
 
       html = '<main>' + article() + '<button>View more comments</button></main>' +
         '<script>document.querySelector("button").onclick=function(){history.replaceState({}, "", location.href);this.remove()}</script>';
-      await start(true, false, 1);
+      await start();
       assert.equal((await finish()).comments.length, 1);
       for (const [action, reason] of [
         ["location.reload()", 'target'],
@@ -176,7 +189,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
       ]) {
         html = '<main>' + article() + '<button>View more comments</button></main>' +
           '<script>document.querySelector("button").onclick=function(){' + action + '}</script>';
-        await start(true);
+        await start();
         const blocked = await finish();
         assert.equal(blocked.status, 'failed');
         assert.equal(blocked.comments.length, 0);
@@ -184,12 +197,12 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
       }
       status = 429;
       html = '<main>' + article() + '</main>';
-      await start(true);
+      await start();
       const limited = await finish();
       assert.equal(limited.issues[0].code, 'rate_limited');
       assert.equal(limited.comments.length, 0);
       status = 302;
-      await start(true);
+      await start();
       const redirect = await finish();
       assert.equal(redirect.status, 'failed');
       assert.equal(redirect.comments.length, 0);
@@ -197,7 +210,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
 
       status = 200;
       html = album('pfbidOne');
-      await start(true, false, 1, photo);
+      await start(photo);
       const verified = await finish();
       assert.equal(verified.postRef, photo);
       assert.equal(verified.comments[0]?.text, 'Ayusin po.');
@@ -207,7 +220,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
         album('pfbidOne', 'page', "stamp.href = '/page/posts/pfbidTwo'"),
         album('pfbidOne', 'page', "document.querySelector('aside').outerHTML = document.querySelector('aside').outerHTML"),
       ]) {
-        await start(true, false, 2, photo);
+        await start(photo);
         const rejected = await finish();
         assert.equal(rejected.issues[0]?.code, 'post_mismatch');
         assert.equal(rejected.comments.length, 0);
@@ -229,12 +242,12 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
           stamp.addEventListener('focusin', () => stamp.href = '/page/posts/pfbidOne');
         }, 3100);
       </script>`;
-      await start(true, false, 1, photo);
+      await start(photo);
       const delayed = await finish();
       assert.equal(delayed.postRef, photo);
       assert.equal(delayed.comments[0]?.text, 'Delayed album comment.');
 
-      // Background collection never switches away from a separate active browsing tab.
+      // Background collection never switches away from a separate active browsing tab or adds a tab to the active window.
       html = '<main>' + article() + '</main>';
       const workTab = await context.newPage();
       await workTab.goto('https://example.invalid/work');
@@ -242,13 +255,16 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
         (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id);
       assert.ok(workTabId !== undefined);
       await panel.bringToFront();
-      await start(true, false, 0, reel);
+      await start();
       await workTab.bringToFront();
       const bgRun = await firstObservation();
       const activeId = await panel.evaluate(async () =>
         (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id);
       assert.equal(activeId, workTabId);
       assert.equal(bgRun.foreground, false);
+      assert.equal(await panel.evaluate(async ({ winId, tabId }) =>
+        (await chrome.tabs.query({ windowId: winId })).some(tab => tab.id === tabId),
+        { winId: panelWindowId, tabId: bgRun.tabId }), false);
       await panel.bringToFront();
       await panel.getByRole('button', { name: 'Cancel collection' }).click();
       assert.equal((await finish()).issues[0]?.code, 'cancelled');
@@ -256,7 +272,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
 
       // Closing the owned tab mid-run terminates cleanly and clears DNR rules.
       html = '<main>' + article() + '</main>';
-      await start(true, false, 0, reel);
+      await start();
       const closingRun = await firstObservation();
       await panel.evaluate(id => chrome.tabs.remove(id), closingRun.tabId);
       const closedResult = await finish();
@@ -266,7 +282,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
 
       // Reconcile recovers if the worker missed a deadline while suspended.
       html = '<main>' + article() + '</main>';
-      await start(true, false, 0, reel);
+      await start();
       const expired = await firstObservation();
       await panel.evaluate(async () => {
         const { run } = await chrome.storage.session.get('run') as { run: Run };
@@ -278,11 +294,13 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
       assert.equal(recovered.comments.length, 0);
       assert.ok(expired.tabId >= 0);
 
-      // A foreground/user-activated tab navigated elsewhere is preserved rather than closed.
+      // A user-focused collection tab navigated elsewhere is preserved rather than closed.
       html = '<main>' + article() + '</main>';
-      await start(true, false, 0, reel);
+      await start();
       const taken = await firstObservation();
       await panel.evaluate(async id => {
+        const tab = await chrome.tabs.get(id);
+        await chrome.windows.update(tab.windowId, { focused: true });
         await chrome.tabs.update(id, { active: true });
         await chrome.tabs.update(id, { url: 'https://example.invalid/work' });
       }, taken.tabId);
@@ -294,6 +312,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
       assert.equal(await panel.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).length), 0);
       assert.equal(await panel.evaluate(async id => (await chrome.tabs.query({})).some(tab => tab.id === id), taken.tabId), true);
       await panel.evaluate(id => chrome.tabs.remove(id), taken.tabId);
+      assert.equal(await panel.evaluate(async winId => (await chrome.windows.getAll()).every(win => win.id === winId), panelWindowId), true);
       await panel.getByRole('button', { name: 'Clear results' }).click();
       await panel.locator('[name=url]').waitFor();
     } finally { await context.close(); }

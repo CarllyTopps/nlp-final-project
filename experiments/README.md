@@ -12,3 +12,4 @@ The proposed first comparison uses the same Facebook split for the baseline and 
 | --- | --- | --- |
 | [Structured retrieval study](facebook-structured-retrieval.md) | Browser collector latency and structured-access feasibility | Feasibility study |
 | [DEV-T005C exploratory baselines](dev-t005c-exploratory-baselines.md) ([JSON summary](dev-t005c-baseline-summary.json)) | `EXP-00`–`EXP-03` majority and TF-IDF + Logistic Regression runs on `dev.csv` (`test.csv` locked) | Exploratory / provisional (`authoritative: false`) |
+| [DEV-T006B model optimization](dev-t006-model-optimization.md) ([JSON summary](dev-t006-optimization-summary.json)) | `EXP-04`–`EXP-13` Word+`char_wb` features, classical linear/NB/ensemble models, OOF calibration & thresholding, paired bootstrap & error analysis on `dev.csv` (`test.csv` locked) | Exploratory / provisional (`authoritative: false`) |

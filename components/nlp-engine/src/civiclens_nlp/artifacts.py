@@ -16,7 +16,6 @@ from typing import Any
 
 import joblib
 import numpy as np
-from sklearn.pipeline import Pipeline
 
 from . import __version__
 from .loader import ChecksumMismatchError
@@ -61,11 +60,18 @@ class SavedArtifact:
 class LoadedCheckpoint:
     """Verified, reloaded model checkpoint ready for pure inference."""
 
-    pipeline: Pipeline
+    pipeline: Any
     threshold: float
     provider_version: str
     normalization_version: str
     metadata: dict[str, Any]
+    calibration_method: str | None = None
+    confidence_calibrated: bool = False
+    threshold_policy: str = "fixed"
+
+    @property
+    def decision_threshold(self) -> float:
+        return self.threshold
 
 
 def _nearest_git_root(path: Path) -> Path | None:
@@ -160,6 +166,7 @@ def save_checkpoint(
     *,
     allow_inside_repo: bool = False,
     probe_texts: Sequence[str] = DEFAULT_RELOAD_PROBES,
+    include_top_features: bool = False,
 ) -> SavedArtifact:
     """Save `model.joblib` + `metadata.json` outside Git and verify exact reload parity."""
     target_dir = Path(out_dir)
@@ -173,6 +180,7 @@ def save_checkpoint(
     model_path = target_dir / MODEL_FILENAME
     metadata_path = target_dir / METADATA_FILENAME
 
+    decision_threshold = float(run.decision_threshold)
     provider_version = f"civiclens-nlp-{__version__}-{run.config.experiment_id}"
     payload = {
         "artifact_schema_version": ARTIFACT_SCHEMA_VERSION,
@@ -180,7 +188,11 @@ def save_checkpoint(
         "normalization_version": NORMALIZATION_VERSION,
         "text_column": ALLOWED_TEXT_COL,
         "pos_label": POS_LABEL,
-        "threshold": run.config.threshold,
+        "threshold": decision_threshold,
+        "decision_threshold": decision_threshold,
+        "threshold_policy": run.config.threshold_policy,
+        "calibration_method": run.calibration_method,
+        "confidence_calibrated": bool(run.confidence_calibrated),
         "exploratory_only": run.config.exploratory_only,
         "pipeline": run.pipeline,
     }
@@ -189,12 +201,15 @@ def save_checkpoint(
 
     # Automated reload parity check on synthetic probe sentences (no training text saved).
     reloaded_payload = joblib.load(model_path)
-    reloaded_pipeline: Pipeline = reloaded_payload["pipeline"]
+    reloaded_pipeline = reloaded_payload["pipeline"]
+    reloaded_threshold = float(
+        reloaded_payload.get("decision_threshold", reloaded_payload["threshold"])
+    )
     orig_pred, orig_prob = predict_with_threshold(
-        run.pipeline, probe_texts, threshold=run.config.threshold
+        run.pipeline, probe_texts, threshold=decision_threshold
     )
     rel_pred, rel_prob = predict_with_threshold(
-        reloaded_pipeline, probe_texts, threshold=float(reloaded_payload["threshold"])
+        reloaded_pipeline, probe_texts, threshold=reloaded_threshold
     )
     if not (
         np.array_equal(orig_pred, rel_pred)
@@ -211,6 +226,10 @@ def save_checkpoint(
         "normalization_version": NORMALIZATION_VERSION,
         "exploratory_only": run.config.exploratory_only,
         "test_split_accessed": False,
+        "decision_threshold": round(decision_threshold, 6),
+        "threshold_policy": run.config.threshold_policy,
+        "calibration_method": run.calibration_method,
+        "confidence_calibrated": bool(run.confidence_calibrated),
         "config": run.config.to_dict(),
         "git": _git_metadata(),
         "runtime": _runtime_metadata(),
@@ -223,9 +242,13 @@ def save_checkpoint(
             "reload_probe_count": len(probe_texts),
         },
         "train_summary": run.train_summary,
+        "oof_report": run.oof_report,
         "cv_report": run.cv_report,
         "dev_report": run.dev_report,
     }
+    if include_top_features and run.top_features is not None:
+        metadata["top_features"] = run.top_features
+
     metadata_path.write_text(json.dumps(metadata, indent=2, sort_keys=True), encoding="utf-8")
 
     return SavedArtifact(
@@ -262,10 +285,17 @@ def load_checkpoint(
             )
 
     payload = joblib.load(model_path)
+    threshold = float(payload.get("decision_threshold", payload["threshold"]))
+    cal_method = payload.get("calibration_method", metadata.get("calibration_method"))
+    conf_cal = bool(payload.get("confidence_calibrated", metadata.get("confidence_calibrated", False)))
+    thresh_policy = str(payload.get("threshold_policy", metadata.get("threshold_policy", "fixed")))
     return LoadedCheckpoint(
         pipeline=payload["pipeline"],
-        threshold=float(payload["threshold"]),
+        threshold=threshold,
         provider_version=str(payload["provider_version"]),
         normalization_version=str(payload.get("normalization_version", NORMALIZATION_VERSION)),
         metadata=metadata,
+        calibration_method=cal_method,
+        confidence_calibrated=conf_cal,
+        threshold_policy=thresh_policy,
     )

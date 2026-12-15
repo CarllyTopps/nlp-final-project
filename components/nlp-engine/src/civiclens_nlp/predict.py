@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from sklearn.pipeline import Pipeline
-
 from .artifacts import LoadedCheckpoint
 from .normalize import normalize_for_inference
 from .schema import LABEL_TO_STR
@@ -62,10 +60,11 @@ def _validate_analysis_request(request: dict[str, Any]) -> tuple[dict[str, Any],
 def analyze_batch(
     request: dict[str, Any],
     *,
-    pipeline: Pipeline,
+    pipeline: Any,
     provider_version: str,
     threshold: float = 0.5,
     already_normalized: bool = False,
+    confidence_calibrated: bool = False,
 ) -> dict[str, Any]:
     """Classify a validated v1 comment batch and return a contract-compliant AnalysisResult.
 
@@ -73,7 +72,8 @@ def analyze_batch(
       excluded replies as top-level).
     - Applies `normalize_for_inference()` to raw collector DOM text so inference
       matches training normalization identically.
-    - Sets `capabilities.confidenceCalibrated = False` until calibration is validated.
+    - Propagates `capabilities.confidenceCalibrated` honestly (default `False`;
+      `True` ONLY when leak-free natural-prevalence OOF calibration was fitted).
     - Leaves topic modeling `unavailable` with all actionable refs in `unassignedCommentRefs`.
     """
     batch, include_replies = _validate_analysis_request(request)
@@ -138,7 +138,7 @@ def analyze_batch(
         "scope": {"includeRepliesInAnalysis": include_replies},
         "capabilities": {
             "supportsConfidence": True,
-            "confidenceCalibrated": False,
+            "confidenceCalibrated": bool(confidence_calibrated),
         },
         "status": "complete",
         "counts": {
@@ -154,7 +154,7 @@ def analyze_batch(
         "topics": {
             "status": "unavailable",
             "reason": (
-                "Topic modeling is not yet enabled in the DEV-T005A classification foundation."
+                "Topic modeling is not yet enabled in the classification foundation."
             ),
             "overlappingAssignments": False,
             "items": [],
@@ -174,6 +174,7 @@ def analyze_batch_with_checkpoint(
         request,
         pipeline=checkpoint.pipeline,
         provider_version=checkpoint.provider_version,
-        threshold=checkpoint.threshold,
+        threshold=checkpoint.decision_threshold,
         already_normalized=already_normalized,
+        confidence_calibrated=checkpoint.confidence_calibrated,
     )

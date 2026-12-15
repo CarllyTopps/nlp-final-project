@@ -215,8 +215,8 @@ def alnum_without_placeholders(text: str) -> str:
 
 
 def casefold_whitespace(text: str) -> str:
-    """Case-fold and collapse whitespace for duplicate checks."""
-    return WS_RE.sub(" ", (text or "").strip().lower())
+    """Case-fold (Unicode casefold) and collapse whitespace for duplicate checks."""
+    return WS_RE.sub(" ", (text or "").strip().casefold())
 
 
 def whitespace_token_count(text: str) -> int:

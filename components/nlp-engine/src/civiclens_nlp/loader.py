@@ -34,6 +34,7 @@ REQUIRED_FILES: frozenset[str] = frozenset(
 )
 OPTIONAL_FILES: frozenset[str] = frozenset({"README.md", "load_example.py"})
 ALLOWED_FILENAMES: frozenset[str] = REQUIRED_FILES | OPTIONAL_FILES
+DEFAULT_MAX_UNCOMPRESSED_BYTES: int = 256 * 1024 * 1024  # 256 MiB ZIP expansion guard
 
 # Documented upstream reference digests for edisonmalasan/nlp-data.
 UPSTREAM_PINNED_COMMIT: str = "d81a00bff12c14c3b5943aaca733adf3e87b51cd"
@@ -223,12 +224,18 @@ def _validate_zip_member_path(info: zipfile.ZipInfo) -> tuple[str, str] | None:
     )
 
 
-def _read_zip_members_in_memory(zip_path: Path) -> tuple[bytes, dict[str, bytes]]:
+def _read_zip_members_in_memory(
+    zip_path: Path,
+    *,
+    max_uncompressed_bytes: int = DEFAULT_MAX_UNCOMPRESSED_BYTES,
+) -> tuple[bytes, dict[str, bytes]]:
     """Read and validate all members from a ZIP file strictly in memory."""
     archive_bytes = zip_path.read_bytes()
     members: dict[str, bytes] = {}
     prefixes: set[str] = set()
     seen_raw_names: set[str] = set()
+    declared_uncompressed = 0
+    actual_uncompressed = 0
 
     try:
         with zipfile.ZipFile(io.BytesIO(archive_bytes), mode="r") as zf:
@@ -252,8 +259,21 @@ def _read_zip_members_in_memory(zip_path: Path) -> tuple[bytes, dict[str, bytes]
                     raise UnsafeArchiveError(
                         f"ZIP archive contains unexpected data/config member: {basename!r}"
                     )
+                declared_uncompressed += max(0, int(info.file_size))
+                if declared_uncompressed > max_uncompressed_bytes:
+                    raise UnsafeArchiveError(
+                        f"ZIP archive declared uncompressed size ({declared_uncompressed} B) "
+                        f"exceeds safety cap ({max_uncompressed_bytes} B)."
+                    )
                 if basename in ALLOWED_FILENAMES:
-                    members[basename] = zf.read(info)
+                    data = zf.read(info)
+                    actual_uncompressed += len(data)
+                    if actual_uncompressed > max_uncompressed_bytes:
+                        raise UnsafeArchiveError(
+                            f"ZIP archive actual uncompressed size ({actual_uncompressed} B) "
+                            f"exceeds safety cap ({max_uncompressed_bytes} B)."
+                        )
+                    members[basename] = data
     except zipfile.BadZipFile as exc:
         raise UnsafeArchiveError(f"Invalid or corrupted ZIP archive: {exc}") from exc
 
@@ -354,6 +374,12 @@ def _parse_manifest_bytes(raw: bytes) -> dict[str, Any]:
             f"manifest.json modeling_text_field must be {ALLOWED_TEXT_COL!r}, "
             f"got {obj['modeling_text_field']!r}."
         )
+    if not isinstance(obj["train_natural"], dict) or not isinstance(obj["train_balanced"], dict):
+        raise ManifestError(
+            "manifest.json 'train_natural' and 'train_balanced' entries must be JSON objects."
+        )
+    if isinstance(obj["seed"], bool) or not isinstance(obj["seed"], int):
+        raise ManifestError("manifest.json 'seed' must be an integer.")
     return obj
 
 
@@ -434,6 +460,7 @@ def load_training_bundle(
     expected_archive_sha256: str | None = None,
     expected_member_sha256: dict[str, str] | None = None,
     strict_manifest: bool = True,
+    max_uncompressed_bytes: int = DEFAULT_MAX_UNCOMPRESSED_BYTES,
 ) -> DatasetBundle:
     """Load the training bundle in memory from a ZIP archive or external directory.
 
@@ -449,7 +476,9 @@ def load_training_bundle(
     archive_size_bytes: int | None = None
     if path.is_file():
         source_kind = "zip"
-        archive_bytes, members = _read_zip_members_in_memory(path)
+        archive_bytes, members = _read_zip_members_in_memory(
+            path, max_uncompressed_bytes=max_uncompressed_bytes
+        )
         archive_size_bytes = len(archive_bytes)
         archive_sha256 = sha256_bytes(archive_bytes)
         if expected_archive_sha256 is not None and archive_sha256 != expected_archive_sha256.lower():

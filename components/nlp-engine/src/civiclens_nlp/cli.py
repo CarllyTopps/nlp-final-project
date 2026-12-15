@@ -1,4 +1,4 @@
-"""Command-line interface for CivicLens NLP integrity verification and dev-only training."""
+"""Command-line interface for CivicLens NLP verification, dev-only training, and paired comparison."""
 
 from __future__ import annotations
 
@@ -8,11 +8,13 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from .artifacts import save_checkpoint
+from .artifacts import load_checkpoint, save_checkpoint
 from .config import ExperimentConfig, ModelConfig, VectorizerConfig
+from .evaluate import canonical_post_groups, paired_cluster_bootstrap_diff
 from .integrity import verify_source_integrity
 from .loader import load_training_bundle
-from .train import train_and_evaluate_dev
+from .schema import ALLOWED_TEXT_COL, extract_modeling_inputs, extract_slice_metadata
+from .train import predict_with_threshold, train_and_evaluate_dev
 
 
 def _cmd_verify_data(args: argparse.Namespace) -> int:
@@ -41,25 +43,52 @@ def _cmd_train_dev(args: argparse.Namespace) -> int:
             if args.char_ngram_range
             else None
         )
+        cal_method = None if args.calibration == "none" else args.calibration
+        ens_members = (
+            tuple(m.strip() for m in args.ensemble_members.split(",") if m.strip())
+            if args.ensemble_members
+            else ("logreg", "linear_svm", "complement_nb")
+        )
+        ens_weights = (
+            tuple(float(w.strip()) for w in args.ensemble_weights.split(",") if w.strip())
+            if args.ensemble_weights
+            else None
+        )
         config = ExperimentConfig(
             experiment_id=args.experiment_id,
             train_view=args.train_view,
             random_seed=args.seed,
             threshold=args.threshold,
+            threshold_policy=args.threshold_policy,
+            precision_floor=args.precision_floor,
+            oof_folds=args.oof_folds,
             bootstrap_resamples=args.bootstrap,
             cv_folds=args.cv_folds,
             vectorizer=VectorizerConfig(
+                feature_mode=args.feature_mode,
                 ngram_range=(args.ngram_min, args.ngram_max),
                 min_df=args.min_df,
                 max_df=args.max_df,
                 sublinear_tf=not args.no_sublinear_tf,
                 preserve_placeholders=not args.no_preserve_placeholders,
                 char_ngram_range=char_range,  # type: ignore[arg-type]
+                char_min_df=args.char_min_df,
+                char_max_df=args.char_max_df,
+                word_weight=args.word_weight,
+                char_weight=args.char_weight,
             ),
             model=ModelConfig(
                 model_type=args.model_type,
                 c_value=args.c_value,
                 class_weight=class_weight,
+                pos_weight=args.pos_weight,
+                penalty=args.penalty,
+                alpha=args.alpha,
+                l1_ratio=args.l1_ratio,
+                nb_alpha=args.nb_alpha,
+                calibration_method=cal_method,  # type: ignore[arg-type]
+                ensemble_members=ens_members,
+                ensemble_weights=ens_weights,
             ),
             expected_archive_sha256=args.expected_zip_sha256,
             exploratory_only=True,
@@ -73,7 +102,12 @@ def _cmd_train_dev(args: argparse.Namespace) -> int:
         strict_manifest=True,
     )
     run = train_and_evaluate_dev(bundle, config)
-    saved = save_checkpoint(run, args.out_dir, allow_inside_repo=False)
+    saved = save_checkpoint(
+        run,
+        args.out_dir,
+        allow_inside_repo=False,
+        include_top_features=bool(args.include_top_features),
+    )
 
     summary = {
         "experiment_id": config.experiment_id,
@@ -81,6 +115,10 @@ def _cmd_train_dev(args: argparse.Namespace) -> int:
         "test_split_accessed": False,
         "checkpoint_dir": str(saved.directory),
         "model_sha256": saved.model_sha256,
+        "decision_threshold": round(run.decision_threshold, 6),
+        "threshold_policy": config.threshold_policy,
+        "calibration_method": run.calibration_method,
+        "confidence_calibrated": run.confidence_calibrated,
         "train_summary": run.train_summary,
         "cv_report": run.cv_report,
         "dev_overall": run.dev_report["overall"],
@@ -90,10 +128,73 @@ def _cmd_train_dev(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_compare_runs(args: argparse.Namespace) -> int:
+    """Compare two external verified checkpoints on natural-prevalence dev.csv (test locked)."""
+    bundle = load_training_bundle(
+        args.source,
+        allow_test=False,
+        expected_archive_sha256=args.expected_zip_sha256,
+        strict_manifest=True,
+    )
+    ckpt_a = load_checkpoint(args.checkpoint_a, verify_sha256=True)
+    ckpt_b = load_checkpoint(args.checkpoint_b, verify_sha256=True)
+
+    X_dev, y_dev = extract_modeling_inputs(
+        bundle.dev,
+        feature_cols=(ALLOWED_TEXT_COL,),
+        dataset_name="dev",
+    )
+    dev_meta = extract_slice_metadata(bundle.dev)
+    groups = canonical_post_groups(dev_meta)
+
+    pred_a, prob_a = predict_with_threshold(
+        ckpt_a.pipeline, X_dev, threshold=ckpt_a.decision_threshold
+    )
+    pred_b, prob_b = predict_with_threshold(
+        ckpt_b.pipeline, X_dev, threshold=ckpt_b.decision_threshold
+    )
+    diff = paired_cluster_bootstrap_diff(
+        y_dev,
+        pred_a,
+        prob_a,
+        pred_b,
+        prob_b,
+        groups,
+        n_resamples=args.bootstrap,
+        seed=args.seed,
+    )
+    payload = {
+        "split": "dev",
+        "test_split_accessed": False,
+        "model_a": {
+            "provider_version": ckpt_a.provider_version,
+            "model_sha256": ckpt_a.metadata.get("artifact", {}).get("sha256"),
+            "decision_threshold": ckpt_a.decision_threshold,
+            "calibration_method": ckpt_a.calibration_method,
+            "confidence_calibrated": ckpt_a.confidence_calibrated,
+        },
+        "model_b": {
+            "provider_version": ckpt_b.provider_version,
+            "model_sha256": ckpt_b.metadata.get("artifact", {}).get("sha256"),
+            "decision_threshold": ckpt_b.decision_threshold,
+            "calibration_method": ckpt_b.calibration_method,
+            "confidence_calibrated": ckpt_b.confidence_calibrated,
+        },
+        "paired_bootstrap_diff": diff,
+    }
+    rendered = json.dumps(payload, indent=2, sort_keys=True)
+    if args.json_out:
+        out_path = Path(args.json_out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered, encoding="utf-8")
+    print(rendered)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="civiclens-nlp",
-        description="CivicLens reproducible NLP verification and dev-only baseline CLI.",
+        description="CivicLens reproducible NLP verification, dev-only training, and comparison CLI.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -113,7 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     t = sub.add_parser(
         "train-dev",
-        help="Fit baseline strictly on train view and evaluate ONLY on dev.csv (test locked).",
+        help="Fit estimator strictly on train view and evaluate ONLY on dev.csv (test locked).",
     )
     t.add_argument("--source", required=True, help="External training.zip or directory path.")
     t.add_argument(
@@ -128,22 +229,72 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("train_balanced", "train_natural"),
         default="train_balanced",
     )
-    t.add_argument("--model-type", choices=("logreg", "majority"), default="logreg")
+    t.add_argument(
+        "--feature-mode",
+        choices=("word", "char_wb", "word_and_char"),
+        default="word",
+    )
+    t.add_argument(
+        "--model-type",
+        choices=(
+            "logreg",
+            "majority",
+            "linear_svm",
+            "sgd_log",
+            "sgd_huber",
+            "complement_nb",
+            "calibrated_ensemble",
+        ),
+        default="logreg",
+    )
     t.add_argument("--class-weight", choices=("none", "balanced"), default="none")
+    t.add_argument("--pos-weight", type=float, default=None)
     t.add_argument("--c-value", type=float, default=1.0)
+    t.add_argument("--penalty", choices=("l2", "elasticnet"), default="l2")
+    t.add_argument("--alpha", type=float, default=1e-4)
+    t.add_argument("--l1-ratio", type=float, default=0.15)
+    t.add_argument("--nb-alpha", type=float, default=0.5)
+    t.add_argument("--calibration", choices=("none", "sigmoid", "isotonic"), default="none")
+    t.add_argument("--ensemble-members", default=None, help="Comma-separated member names.")
+    t.add_argument("--ensemble-weights", default=None, help="Comma-separated member weights.")
     t.add_argument("--threshold", type=float, default=0.5)
+    t.add_argument(
+        "--threshold-policy",
+        choices=("fixed", "oof_f1", "oof_precision_floor"),
+        default="fixed",
+    )
+    t.add_argument("--precision-floor", type=float, default=None)
+    t.add_argument("--oof-folds", type=int, default=5)
     t.add_argument("--seed", type=int, default=42)
     t.add_argument("--ngram-min", type=int, default=1)
     t.add_argument("--ngram-max", type=int, default=2)
     t.add_argument("--min-df", type=int, default=2)
     t.add_argument("--max-df", type=float, default=0.95)
     t.add_argument("--char-ngram-range", default=None, help="Optional e.g. '3,5'.")
+    t.add_argument("--char-min-df", type=int, default=None)
+    t.add_argument("--char-max-df", type=float, default=None)
+    t.add_argument("--word-weight", type=float, default=1.0)
+    t.add_argument("--char-weight", type=float, default=1.0)
     t.add_argument("--no-sublinear-tf", action="store_true")
     t.add_argument("--no-preserve-placeholders", action="store_true")
     t.add_argument("--cv-folds", type=int, default=0)
     t.add_argument("--bootstrap", type=int, default=500)
     t.add_argument("--expected-zip-sha256", default=None)
+    t.add_argument("--include-top-features", action="store_true")
     t.set_defaults(func=_cmd_train_dev)
+
+    c = sub.add_parser(
+        "compare-runs",
+        help="Paired post-cluster bootstrap comparison (Model B - Model A) on dev.csv (test locked).",
+    )
+    c.add_argument("--source", required=True, help="External training.zip or directory path.")
+    c.add_argument("--checkpoint-a", required=True, help="Reference checkpoint directory (Model A).")
+    c.add_argument("--checkpoint-b", required=True, help="Candidate checkpoint directory (Model B).")
+    c.add_argument("--bootstrap", type=int, default=1000)
+    c.add_argument("--seed", type=int, default=42)
+    c.add_argument("--expected-zip-sha256", default=None)
+    c.add_argument("--json-out", default=None)
+    c.set_defaults(func=_cmd_compare_runs)
 
     return parser
 

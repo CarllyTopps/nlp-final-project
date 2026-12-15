@@ -9,5 +9,6 @@
 | [ADR 0005 — Native collection](0005-native-collection.md) | Approved; Phases 1 and 2 implemented |
 | [ADR 0006 — Extension interface](0006-extension-interface.md) | Approved in stages; Phases 3–5 implemented |
 | [ADR 0007 — Extension navigation](0007-extension-navigation.md) | Approved; direct links and scoped share resolution implemented |
+| [ADR 0008 — Final NLP model selection](0008-final-nlp-model-selection.md) | Adopted; `EXP-10` (`t = 0.335`) frozen and verified in one-shot Stage 4 holdout evaluation |
 
 When recording a decision, include status, context, options, rationale, and consequences. Update earlier records when a new decision supersedes them.

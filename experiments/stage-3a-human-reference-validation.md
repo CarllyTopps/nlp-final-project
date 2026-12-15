@@ -16,7 +16,7 @@
 | Candidate | Classifier & Features | Frozen Threshold | Calibration | Checkpoint SHA-256 (first 16) | Full-Train OOF Parity (`AP` / `F1`) |
 |---|---|---:|---|---|---|
 | **`EXP-03`** *(Baseline)* | L2 LogReg (`C=1.0`, `class_weight="balanced"`), word `(1,2)` | `0.500` (`fixed`) | None | `ad3f8acbde325128` | `0.6251` / `0.6010` |
-| **`EXP-08`** *(Calibration comparator)* | L2 LogReg (`C=1.0`, `class_weight=None`), word `(1,2)` + `char_wb (3,5)` | `0.315` (`oof_f1`) | Nested sigmoid | `b1332508e057de4b` | `0.6659` / `0.6349` (exact match, `|Δ| < 1e-6`) |
+| **`EXP-08`** *(Calibration comparator)* | L2 LogReg (`C=2.0`, `class_weight=None`), word `(1,2)` + `char_wb (3,5)` | `0.315` (`oof_f1`) | Nested sigmoid | `b1332508e057de4b` | `0.6659` / `0.6349` (exact match, `|Δ| < 1e-6`) |
 | **`EXP-10`** *(Recommended candidate)* | `LinearSVC` (`C=0.25`, `class_weight=None`), word `(1,2)` + `char_wb (3,5)` | `0.335` (`oof_f1`) | Nested sigmoid | `3832f5c2409e3ab8` | `0.6627` / `0.6377` (exact match, `|Δ| < 1e-6`) |
 
 ---

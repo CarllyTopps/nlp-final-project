@@ -6,7 +6,7 @@ Owns actionable suggestion classification, deterministic Filipino-English text n
 - **Analysis input:** a validated v1 comment batch (`AnalysisRequest`).
 - **Analysis output:** comment classifications (and future topics) conforming to the [shared contracts](../../contracts/README.md) and [analysis-contract.ts](../chrome-extension/app/analysis-contract.ts).
 
-## Package structure (`DEV-T005A` + `DEV-T006A`)
+## Package structure (`DEV-T005A` + `DEV-T006A` + `DEV-T008B`)
 
 ```text
 components/nlp-engine/
@@ -23,7 +23,8 @@ components/nlp-engine/
     evaluate.py                  # Metrics, PR-AUC, ECE/reliability bins, PR sweep, paired cluster bootstrap diff, sanitized errors
     artifacts.py                 # External-only checkpoint serializer (model.joblib + metadata.json) with reload parity check
     predict.py                   # Pure batch inference mapper aligned with analysis-contract.ts (honest confidenceCalibrated)
-    cli.py / __main__.py         # `verify-data`, `train-dev`, and `compare-runs` CLIs
+    api.py                       # Loopback-only FastAPI/Uvicorn local inference service (/health, /metadata, /v1/analyze)
+    cli.py / __main__.py         # `verify-data`, `train-dev`, `compare-runs`, and `serve` CLIs
   tests/                         # Strictly synthetic unit tests (zero live/restricted comments)
 ```
 
@@ -94,10 +95,36 @@ components/nlp-engine/.venv/Scripts/python.exe -m civiclens_nlp compare-runs `
   --seed 42
 ```
 
+### 4. Local loopback-only FastAPI/Uvicorn inference service (Stage 5, ADR 0002)
+
+Per [ADR 0002](../../docs/decisions/0002-runtime-placement.md) and [ADR 0008](../../docs/decisions/0008-final-nlp-model-selection.md), the local inference service serves a verified external checkpoint (e.g., frozen `EXP-10`) strictly on loopback (`127.0.0.1`, `::1`, or `localhost`). Set the required shared secret (minimum 16 characters) in the `CIVICLENS_API_TOKEN` environment variable — never as a CLI flag:
+
+```powershell
+$env:CIVICLENS_API_TOKEN = "<at-least-16-char-local-secret>"
+components/nlp-engine/.venv/Scripts/python.exe -m civiclens_nlp serve `
+  --checkpoint-dir "C:\path\to\external\checkpoints\exp-10" `
+  --expected-sha256 3832f5c2409e3ab860bf5f6c8e0ad32dd3aea1ff6d96095e01890f1361274378 `
+  --host 127.0.0.1 `
+  --port 8765 `
+  --allowed-origin "chrome-extension://<your-extension-id>"
+```
+
+**Endpoints:**
+- `GET /health` — unauthenticated readiness probe (`status`, `ready`, `modelLoaded`, `schemaVersion`; zero local paths).
+- `GET /metadata` — unauthenticated non-sensitive frozen model metadata (`modelId`, `providerVersion`, `normalizationVersion`, `modelSha256`, `decisionThreshold`, `thresholdPolicy`, `calibrationMethod`, `capabilities`, `defaults`, `limits`; zero local paths).
+- `POST /v1/analyze` — authenticated via constant-time verified `X-CivicLens-Token: <token>` or `Authorization: Bearer <token>` header (`401` if missing/invalid). Accepts a v1 `AnalysisRequest`, normalizes raw comment text via `normalize_for_inference(..., already_normalized=False)`, classifies with the verified checkpoint, and returns a v1 `AnalysisResult` (`topics.status = "unavailable"`).
+
+**Security & operational limits:**
+- **Loopback only:** Non-loopback bind hosts (including `0.0.0.0`) fail closed at configuration and startup.
+- **Strict CORS allowlist:** Explicit `chrome-extension://<id>` origins only (per ADR 0002); wildcard `*` and web origins are rejected and `allow_credentials` is always `false`.
+- **Fail-closed integrity:** Every startup verifies `model.joblib` SHA-256 against `metadata.json` and, when set, `--expected-sha256`.
+- **Bounded payloads:** Defaults to `max_body_bytes = 1_048_576` (1 MiB, enforced on both `Content-Length` and streamed bytes → `413`), `max_comments = 1_000` (`413`), and `max_comment_chars = 10_000` (`422`). Invalid JSON returns `400`; contract violations return `422`.
+- **Zero PII / retention:** Uvicorn access logging is disabled (`access_log=False`, `log_level="warning"`), responses set `Cache-Control: no-store`, and no comment text, token, or local filesystem path is echoed in logs or HTTP error bodies.
+
 ## Governance & evaluation boundaries
 
 - **Exploratory vs formal evaluation:** The `v2` derived training package (`authoritative: false`) is suitable for exploratory `dev.csv` development only; it is not a final research release and does not embed row-level human-verification decisions for the 300-comment sample.
 - **Holdout protection.** Both `train-dev` and `compare-runs` set `allow_test=False`. The loader hashes archive members for provenance and leaves `test.csv` undecoded, unparsed and unscored. OOF calibration (`sigmoid`/`isotonic`) and OOF threshold selection (`oof_f1`/`oof_precision_floor`) fit exclusively on train-only post-grouped folds and never inspect `dev.csv`.
 - **Honest calibration signaling:** `confidenceCalibrated` is set to `true` ONLY when leak-free OOF calibration is fitted on natural-prevalence `train_natural.csv`. Uncalibrated models and models fitted on undersampled `train_balanced.csv` remain `confidenceCalibrated: false`.
 - **Data & artifact hygiene:** Never extract restricted CSVs or write `model.joblib` binaries inside the Git worktree (`save_checkpoint()` refuses targets inside the active project or non-home Git worktrees by default). Shareable aggregate summaries belong under [experiments](../../experiments/README.md).
-- **Open Phase 6 items:** Topic modeling, cue-feature circularity ablations, reply analysis policy (`includeRepliesInAnalysis` defaults to `false`), and inference runtime placement remain open pending approval.
+- **Open Phase 6 items:** Topic modeling, cue-feature circularity ablations, reply analysis policy (`includeRepliesInAnalysis` defaults to `false`), and live Chrome extension wiring (`host_permissions`, end-to-end browser QA) remain gated by Stages 6–7.

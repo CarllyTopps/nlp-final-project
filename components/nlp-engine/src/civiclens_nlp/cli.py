@@ -1,13 +1,15 @@
-"""Command-line interface for CivicLens NLP verification, dev-only training, and paired comparison."""
+"""Command-line interface for CivicLens NLP verification, dev-only training, comparison, and local serving."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from .api import API_TOKEN_ENV_VAR, ServiceConfig, run_server
 from .artifacts import load_checkpoint, save_checkpoint
 from .config import ExperimentConfig, ModelConfig, VectorizerConfig
 from .evaluate import canonical_post_groups, paired_cluster_bootstrap_diff
@@ -191,10 +193,39 @@ def _cmd_compare_runs(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    """Run the local loopback-only FastAPI/Uvicorn inference service.
+
+    Reads the required API token strictly from `CIVICLENS_API_TOKEN` so secrets
+    are never passed via CLI arguments or recorded in process command lines.
+    """
+    token = os.environ.get(API_TOKEN_ENV_VAR, "")
+    try:
+        config = ServiceConfig(
+            host=args.host,
+            port=args.port,
+            checkpoint_dir=Path(args.checkpoint_dir),
+            expected_sha256=args.expected_sha256,
+            api_token=token,
+            allowed_origins=tuple(args.allowed_origin or ()),
+            max_body_bytes=args.max_body_bytes,
+            max_comments=args.max_comments,
+            max_comment_chars=args.max_comment_chars,
+        )
+    except ValueError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return 2
+    run_server(config)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="civiclens-nlp",
-        description="CivicLens reproducible NLP verification, dev-only training, and comparison CLI.",
+        description=(
+            "CivicLens reproducible NLP verification, dev-only training, "
+            "comparison, and local inference serving CLI."
+        ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -295,6 +326,57 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--expected-zip-sha256", default=None)
     c.add_argument("--json-out", default=None)
     c.set_defaults(func=_cmd_compare_runs)
+
+    s = sub.add_parser(
+        "serve",
+        help="Run the local loopback-only FastAPI/Uvicorn inference service.",
+    )
+    s.add_argument(
+        "--checkpoint-dir",
+        required=True,
+        help="External directory containing verified model.joblib and metadata.json.",
+    )
+    s.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Loopback bind host ('127.0.0.1', '::1', or 'localhost' only; default: 127.0.0.1).",
+    )
+    s.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="Loopback TCP port (default: 8765).",
+    )
+    s.add_argument(
+        "--expected-sha256",
+        default=None,
+        help="Optional pinned SHA-256 hex digest for model.joblib (fails closed on mismatch).",
+    )
+    s.add_argument(
+        "--allowed-origin",
+        action="append",
+        default=[],
+        help="Allowlisted CORS origin (repeatable; e.g. chrome-extension://<id>).",
+    )
+    s.add_argument(
+        "--max-body-bytes",
+        type=int,
+        default=1_048_576,
+        help="Maximum HTTP request body size in bytes (default: 1048576).",
+    )
+    s.add_argument(
+        "--max-comments",
+        type=int,
+        default=1_000,
+        help="Maximum comments per /v1/analyze request (default: 1000).",
+    )
+    s.add_argument(
+        "--max-comment-chars",
+        type=int,
+        default=10_000,
+        help="Maximum characters per individual comment (default: 10000).",
+    )
+    s.set_defaults(func=_cmd_serve)
 
     return parser
 

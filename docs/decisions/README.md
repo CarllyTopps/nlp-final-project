@@ -3,7 +3,7 @@
 | Record | Status |
 | --- | --- |
 | [ADR 0001: Component-first repository layout](0001-component-layout.md) | Adopted for repository organization |
-| [ADR 0002: Analysis runtime placement](0002-runtime-placement.md) | Browser collection approved. Inference placement open |
+| [ADR 0002: Analysis runtime placement](0002-runtime-placement.md) | Adopted for v1; native Chrome collection + local FastAPI/Uvicorn inference on `127.0.0.1` |
 | [ADR 0003 — Authorized collector test harness](0003-authorized-collector-harness.md) | Approved and implemented. Live smoke pending. |
 | [ADR 0004 — Collection provider boundary](0004-collection-provider.md) | Implemented in the standalone collector |
 | [ADR 0005 — Native collection](0005-native-collection.md) | Approved; Phases 1 and 2 implemented |

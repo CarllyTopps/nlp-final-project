@@ -24,6 +24,10 @@ def _validate_analysis_request(request: dict[str, Any]) -> tuple[dict[str, Any],
     if batch.get("status") not in ("complete", "partial"):
         raise ContractValidationError("Analysis requires a complete or partial collection batch.")
 
+    post_ref = batch.get("postRef")
+    if post_ref is not None and (not isinstance(post_ref, str) or not post_ref.strip()):
+        raise ContractValidationError("Invalid post reference.")
+
     comments = batch.get("comments")
     coverage = batch.get("coverage")
     if not isinstance(comments, list) or not isinstance(coverage, dict):

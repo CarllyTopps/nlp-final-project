@@ -264,6 +264,7 @@ def load_checkpoint(
     checkpoint_dir: str | Path,
     *,
     verify_sha256: bool = True,
+    expected_sha256: str | None = None,
 ) -> LoadedCheckpoint:
     """Load and cryptographically verify a serialized checkpoint directory."""
     base = Path(checkpoint_dir)
@@ -276,12 +277,16 @@ def load_checkpoint(
 
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     expected_sha = metadata.get("artifact", {}).get("sha256")
-    if verify_sha256:
+    if verify_sha256 or expected_sha256 is not None:
         actual_sha = _sha256_file(model_path)
-        if not expected_sha or actual_sha != expected_sha:
+        if verify_sha256 and (not expected_sha or actual_sha != expected_sha):
             raise ChecksumMismatchError(
                 f"Checkpoint SHA-256 mismatch for {model_path.name}: "
                 f"expected {expected_sha!r}, got {actual_sha!r}"
+            )
+        if expected_sha256 is not None and actual_sha.lower() != expected_sha256.strip().lower():
+            raise ChecksumMismatchError(
+                f"Checkpoint SHA-256 mismatch against configured pin for {model_path.name}."
             )
 
     payload = joblib.load(model_path)

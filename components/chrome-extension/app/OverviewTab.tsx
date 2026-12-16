@@ -60,9 +60,9 @@ export function OverviewTab({
           </div>
 
           {(analysis.status === 'failed' || (analysis.status === 'unavailable' && analysis.issue?.message?.startsWith('Built-in'))) && (
-            <p className={styles.muted}>
-              <XCircle size={13} aria-hidden="true" />{' '}
-              {analysis.issue?.message ?? 'Analysis could not complete. Please try again.'}
+            <p className={styles.inlineNotice} role="status">
+              <XCircle size={14} aria-hidden="true" />
+              <span>{analysis.issue?.message ?? 'Analysis could not complete. Please try again.'}</span>
             </p>
           )}
 
@@ -83,7 +83,7 @@ export function OverviewTab({
                 className={styles.primaryBtn}
                 onClick={analysis.status === 'failed' && onRetryAnalysis ? onRetryAnalysis : onRunLiveAnalysis}
               >
-                <Play size={15} aria-hidden="true" />
+                <Play size={16} aria-hidden="true" />
                 {analysis.status === 'failed' ? 'Retry analysis' : 'Run analysis'}
               </button>
             </div>
@@ -91,7 +91,7 @@ export function OverviewTab({
             <div className={styles.localRunBlock}>
               <p className={styles.muted}>No comments were found on this post.</p>
               <button type="button" className={styles.primaryBtn} onClick={onAnalyzeAnother}>
-                <RotateCcw size={15} aria-hidden="true" />
+                <RotateCcw size={16} aria-hidden="true" />
                 Analyze another post
               </button>
             </div>

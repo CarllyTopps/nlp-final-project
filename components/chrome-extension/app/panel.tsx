@@ -463,7 +463,7 @@ function App() {
     <div className={`${styles.shell} ${isFullView ? styles.shellFull : ''}`}>
       <header className={styles.appHeader}>
         <div className={styles.brand}>
-          <ScanText size={19} aria-hidden="true" />
+          <ScanText size={18} aria-hidden="true" />
           <b>CivicLens</b>
         </div>
         {isFullView && <small className={styles.headerMeta}>Full View</small>}
@@ -596,7 +596,7 @@ function App() {
       </main>
 
       <footer className={styles.appFooter}>
-        <ShieldCheck size={13} aria-hidden="true" />
+        <ShieldCheck size={14} aria-hidden="true" />
         <span>Runs locally in your browser · No data leaves your device</span>
       </footer>
     </div>

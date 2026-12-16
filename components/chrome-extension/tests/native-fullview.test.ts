@@ -83,7 +83,7 @@ test('Full-page view shares session without recollecting, shows Full View, and h
       const fullPagePromise = context.waitForEvent('page');
       await panel.getByRole('button', { name: 'Open in full view' }).click();
       const fullPage = await fullPagePromise;
-      await fullPage.setViewportSize({ width: 1120, height: 800 });
+      await fullPage.setViewportSize({ width: 1280, height: 800 });
       await fullPage.getByText('Full View', { exact: true }).waitFor();
       assert.equal(new URL(fullPage.url()).search, '?view=full');
       assert.equal(await fullPage.getByRole('tab').count(), 2);
@@ -116,6 +116,9 @@ test('Full-page view shares session without recollecting, shows Full View, and h
       await fullPage.getByRole('heading', { name: 'Session unavailable' }).waitFor();
       await fullPage.getByRole('button', { name: 'Start a new analysis' }).click();
       await fullPage.locator('[name=url]').waitFor();
+      const idleFullOverflow = await fullPage.evaluate(() =>
+        document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+      assert.equal(idleFullOverflow, false);
       await fullPage.close();
     } finally {
       await context.close();

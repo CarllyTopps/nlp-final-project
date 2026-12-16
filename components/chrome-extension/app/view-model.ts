@@ -74,7 +74,7 @@ export interface OutcomeSummary {
 const stopReasons: Record<string, string> = {
   observation_timeout: 'Reached the time limit before all comments could be confirmed; more comments may exist on Facebook.',
   collection_stalled: 'Stopped after no more eligible comments loaded.',
-  action_limit: 'Reached the interaction limit before all comments could be confirmed.',
+  action_limit: 'Reached the comment loading depth limit before all comments could be confirmed.',
   record_limit: 'Reached the maximum comment limit for this run.',
   cancelled: 'Stopped at your request; comments collected before cancellation were kept.',
   load_action_failed: 'Stopped because a Facebook comment control could not be activated safely.',
@@ -108,19 +108,19 @@ const failureDetails: Record<string, { headline: string; guidance: string | null
   },
   unrecognized_layout: {
     headline: 'No verifiable comment thread found',
-    guidance: 'Check that the post has visible text comments or try foreground troubleshooting under Advanced settings.',
+    guidance: 'Check that the post has visible text comments and try again.',
   },
   host_timeout: {
     headline: 'Collection timed out',
-    guidance: 'The background tab missed its deadline. Retry or use foreground troubleshooting under Advanced settings.',
+    guidance: 'Collection took longer than the wait limit. Try again or increase the maximum wait time under Advanced options.',
   },
   tab_interrupted: {
-    headline: 'Background tab interrupted',
-    guidance: 'Chrome closed or discarded the temporary tab before collection finished. Try again.',
+    headline: 'Collection interrupted',
+    guidance: 'Reopen the post and keep its tab open until collection finishes.',
   },
   tab_closed: {
     headline: 'Collection tab was closed',
-    guidance: 'The temporary collection tab closed before finishing. Start a new run if needed.',
+    guidance: 'Reopen the post and start a new run.',
   },
   permission_lost: {
     headline: 'Facebook site access revoked',
@@ -132,9 +132,16 @@ const failureDetails: Record<string, { headline: string; guidance: string | null
   },
   result_too_large: {
     headline: 'Batch exceeded session storage limit',
-    guidance: 'Open Advanced settings, set a smaller record limit, and run again.',
+    guidance: 'Open Advanced options, choose a smaller maximum comments limit, and try again.',
   },
 };
+
+export function collectionTab(run: Run) {
+  if (run.inPlace) return { mode: 'Existing post tab', opening: 'Preparing to read the post in your existing tab' };
+  return run.foreground
+    ? { mode: 'Foreground tab', opening: 'Loading the post in a new foreground tab' }
+    : { mode: 'Background tab', opening: 'Loading the post in a new background tab' };
+}
 
 export function summarizeOutcome(run: Run): OutcomeSummary {
   const result = run.result!;
@@ -153,7 +160,7 @@ export function summarizeOutcome(run: Run): OutcomeSummary {
     state === 'incomplete' ? 'partial' : state;
 
   const diagnostics: DiagnosticRow[] = [
-    { label: 'Collection mode', value: `${run.foreground ? 'Foreground' : 'Background tab'} · ${run.automatic ? 'Automatic limits' : 'Custom limits'}` },
+    { label: 'Collection mode', value: `${collectionTab(run).mode} · ${run.automatic ? 'Automatic limits' : 'Custom limits'}` },
     ...(run.resolutionMs !== undefined ? [{ label: 'Share resolved', value: formatSeconds(run.resolutionMs) }] : []),
     { label: 'First comments', value: run.firstMs === null ? 'None observed' : formatSeconds(run.firstMs) },
     { label: 'Total time', value: formatSeconds(run.elapsedMs ?? 0) },

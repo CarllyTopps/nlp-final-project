@@ -24,6 +24,7 @@ export interface Run {
   target: PostTarget;
   options: CollectionOptions;
   foreground: boolean;
+  inPlace?: boolean;
   automatic?: boolean;
   activated?: boolean;
   tabId: number;

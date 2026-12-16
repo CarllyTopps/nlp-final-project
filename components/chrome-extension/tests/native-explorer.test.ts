@@ -117,9 +117,12 @@ test('Comment Explorer handles 500 comments, search, filters, expansion, keyboar
       assert.match(overviewBody, /500/);
       assert.doesNotMatch(overviewBody, /Partial collection|Local NLP service|Collection details|Synthetic demonstration mode/);
 
-      // Only Overview and Comments tabs exist (Topics tab removed).
+      // Only Overview and Comments tabs exist in a 2-column segmented control (Topics tab removed).
       assert.equal(await panel.getByRole('tab').count(), 2);
       assert.equal(await panel.getByRole('tab', { name: /Topics/ }).count(), 0);
+      const tabColumns = await panel.getByRole('tablist').evaluate(el =>
+        getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length);
+      assert.equal(tabColumns, 2);
 
       // Primary action and reply scope checkbox should be visible above the 600px fold.
       const includeRepliesCheckbox = panel.getByRole('checkbox', { name: 'Include replies in analysis' });

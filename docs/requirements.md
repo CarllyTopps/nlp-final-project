@@ -14,7 +14,7 @@ CivicLens is a Chrome extension for Philippine government personnel reviewing Fi
 | R4 | The engine, collector, and extension remain independently developable and testable through [shared contracts](../contracts/README.md). |
 | R5 | The interface must communicate when there are too few actionable suggestions to produce meaningful topics. |
 | R6 | Direct permalinks and supported Facebook share links are required. Retrieve as many eligible records as the authorized scope, available controls and configured budgets allow. Report remaining gaps. |
-| R7 | Analyze starts collection in a temporary inactive tab. No automatic focus switch or foreground fallback. Clean up the collection tab on termination. Keep automatic limits and offer explicit advanced overrides. |
+| R7 | Analyze reuses the loaded active tab when it matches the authorized post and supports exact navigation restrictions. Otherwise it opens a temporary inactive tab. No automatic focus switch or foreground fallback. Preserve the user’s tab and clean up temporary tabs as described in [ADR 0005](decisions/0005-native-collection.md). Keep automatic limits and offer explicit advanced overrides. |
 
 The initial operating scenario is a staff member reviewing feedback on one post, such as a public infrastructure announcement, to find specific requests that merit reading. Citizen-level scoring, automatic replies or assignments, and claims about all constituents are outside the proposed MVP.
 

@@ -189,6 +189,14 @@ test('In-browser analysis UI flow covers Run analysis, confidence badges, scope 
         await panel.getByLabel('Analysis statistics').waitFor();
         await panel.getByText('Actionable suggestions').waitFor();
         await panel.getByRole('button', { name: 'View 1 actionable suggestion' }).waitFor();
+        const barHeight = await panel.getByRole('img', { name: /1 actionable and 1 other/i }).evaluate(
+          el => el.getBoundingClientRect().height,
+        );
+        assert.ok(barHeight >= 8, `Expected styled breakdown bar height >= 8px, got ${barHeight}`);
+        assert.equal(
+          await panel.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1),
+          false,
+        );
 
         await panel.waitForFunction(async () => Boolean((await chrome.storage.session.get('liveAnalysis')).liveAnalysis));
         const defaultSnapshot = await panel.evaluate(async () => {

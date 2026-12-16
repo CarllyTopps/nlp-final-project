@@ -6,7 +6,10 @@ import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { defaultCollectionOptions, host, shareGrant, type Run } from '../app/protocol.ts';
 
+type TestRun = Run & { tabUrl?: string };
+
 const reel = 'https://www.facebook.com/reel/404';
+const reelVariant = 'https://www.facebook.com/reel/404/?s=single_unit';
 const photo = 'https://www.facebook.com/photo/?fbid=202&set=a.882';
 const album = (post: string, owner = 'page', after = '') => `
   <main><img width="220" height="190" alt="Test image"></main>
@@ -44,6 +47,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
     for (const file of ['worker.js', 'content.js']) {
       assert.doesNotMatch(await readFile(join(extension, file), 'utf8'), /playwright|node:fs|chrome\.cookies|chrome\.debugger/i);
     }
+    assert.doesNotMatch(await readFile(join(extension, 'worker.js'), 'utf8'), /windows\s*\??\.\s*create/i);
     // Grant the intercepted origin to this disposable copy. Real Chrome permission UI is a separate smoke test.
     manifest.host_permissions = manifest.optional_host_permissions;
     manifest.permissions.push(...manifest.optional_permissions);
@@ -64,7 +68,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
           return route.fulfill({ contentType: 'text/html', body: '<p>User work</p>' });
         }
         requests.push(url);
-        return [reel, photo].includes(url)
+        return [reel, reelVariant, photo].includes(url)
           ? route.fulfill({ contentType: 'text/html', body: html, status,
               headers: status === 302 ? { location: 'https://www.facebook.com/reel/999' } : {} })
           : route.abort();
@@ -77,7 +81,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
       await panel.goto('chrome-extension://' + new URL(worker.url()).hostname + '/index.html');
       const panelWindowId = await panel.evaluate(async () => (await chrome.windows.getCurrent()).id);
       assert.ok(panelWindowId !== undefined);
-      const state = () => panel.evaluate(async () => (await chrome.storage.session.get('run')).run as Run);
+      const state = () => panel.evaluate(async () => (await chrome.storage.session.get('run')).run as TestRun);
       async function firstObservation() {
         for (let attempt = 0; attempt < 100; attempt++) {
           const run = await state();
@@ -88,12 +92,21 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
         assert.fail('The panel did not receive any records.');
       }
       t.diagnostic('Chromium ' + context.browser()?.version());
+      async function setReplies(replies: boolean) {
+        if (!replies) return;
+        const checkbox = panel.locator('[name=replies]');
+        if (!await checkbox.isVisible()) {
+          await panel.getByRole('button', { name: /advanced options/i }).click();
+          await checkbox.waitFor({ state: 'visible' });
+        }
+        await checkbox.check();
+      }
       async function start(url = reel, replies = false) {
         await panel.locator('[name=url]').fill(url);
-        if (replies) await panel.locator('[name=replies]').check();
+        await setReplies(replies);
         await panel.getByRole('button', { name: 'Analyze' }).click();
       }
-      async function finish() {
+      async function finish(expectTabKept = false) {
         try {
           await panel.getByRole('button', { name: 'Clear results' }).waitFor();
         } catch (error) {
@@ -101,15 +114,16 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
           throw error;
         }
         const run = await state();
-        t.diagnostic(JSON.stringify({ foreground: run.foreground, firstMs: run.firstMs, elapsedMs: run.elapsedMs,
+        t.diagnostic(JSON.stringify({ foreground: run.foreground, inPlace: run.inPlace, firstMs: run.firstMs, elapsedMs: run.elapsedMs,
           collected: run.collected, actions: run.actions, reason: run.result?.issues[0].code }));
         assert.ok(run.result);
+        assert.equal(Object.hasOwn(run, 'tabUrl'), false);
         assert.equal(run.result.coverage.collected, run.collected);
         await panel.getByRole('button', { name: 'Clear results' }).click();
         await panel.locator('[name=url]').waitFor();
         assert.equal(await state(), undefined);
         assert.equal(await panel.evaluate(async () => (await chrome.declarativeNetRequest.getSessionRules()).length), 0);
-        assert.equal(await panel.evaluate(async id => (await chrome.tabs.query({})).some(tab => tab.id === id), run.tabId), false);
+        assert.equal(await panel.evaluate(async id => (await chrome.tabs.query({})).some(tab => tab.id === id), run.tabId), expectTabKept);
         assert.equal(await panel.evaluate(async winId => (await chrome.windows.getAll()).every(win => win.id === winId), panelWindowId), true);
         return run.result;
       }
@@ -119,34 +133,34 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
       await panel.getByRole('alert').waitFor();
       assert.equal(requests.length, 0);
 
+      // Mode B: quiet inactive auto-closing tab in existing window (zero new OS windows, zero focus steal).
       await start();
       const defaults = await firstObservation();
-      assert.ok(defaults.automatic && !defaults.foreground && !defaults.activated);
+      assert.ok(defaults.automatic && !defaults.foreground && !defaults.activated && !defaults.inPlace);
       assert.deepEqual(defaults.options, { ...defaultCollectionOptions, includeReplies: false });
       const defaultPlacement = await panel.evaluate(async (tabId) => {
         const tab = await chrome.tabs.get(tabId);
-        const win = await chrome.windows.get(tab.windowId);
-        return { windowId: tab.windowId, focused: win.focused };
+        const windows = await chrome.windows.getAll();
+        return { windowId: tab.windowId, active: tab.active, windowCount: windows.length };
       }, defaults.tabId);
-      assert.notEqual(defaultPlacement.windowId, panelWindowId);
-      assert.equal(defaultPlacement.focused, false);
-      assert.equal(await panel.evaluate(async ({ winId, tabId }) =>
-        (await chrome.tabs.query({ windowId: winId })).some(tab => tab.id === tabId),
-        { winId: panelWindowId, tabId: defaults.tabId }), false);
+      assert.equal(defaultPlacement.windowId, panelWindowId);
+      assert.equal(defaultPlacement.active, false);
+      assert.equal(defaultPlacement.windowCount, 1);
       assert.equal(await panel.evaluate(() => document.visibilityState), 'visible');
       await panel.getByRole('button', { name: 'Cancel collection' }).click();
       assert.equal((await finish()).issues[0].code, 'cancelled');
 
       await start();
       const run = await firstObservation();
-      assert.ok(run.firstMs !== null && !run.foreground && !run.activated);
+      assert.ok(run.firstMs !== null && !run.foreground && !run.activated && !run.inPlace);
       const placement = await panel.evaluate(async (tabId) => {
         const tab = await chrome.tabs.get(tabId);
-        const win = await chrome.windows.get(tab.windowId);
-        return { windowId: tab.windowId, focused: win.focused };
+        const windows = await chrome.windows.getAll();
+        return { windowId: tab.windowId, active: tab.active, windowCount: windows.length };
       }, run.tabId);
-      assert.notEqual(placement.windowId, panelWindowId);
-      assert.equal(placement.focused, false);
+      assert.equal(placement.windowId, panelWindowId);
+      assert.equal(placement.active, false);
+      assert.equal(placement.windowCount, 1);
       const rules = await panel.evaluate(() => chrome.declarativeNetRequest.getSessionRules());
       assert.equal(rules.length, 2);
       assert.ok(rules.every(rule => rule.condition.tabIds?.length === 1 && rule.condition.tabIds[0] === run.tabId));
@@ -247,7 +261,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
       assert.equal(delayed.postRef, photo);
       assert.equal(delayed.comments[0]?.text, 'Delayed album comment.');
 
-      // Background collection never switches away from a separate active browsing tab or adds a tab to the active window.
+      // Mode B: background collection never switches away from a separate active browsing tab or opens a new OS window.
       html = '<main>' + article() + '</main>';
       const workTab = await context.newPage();
       await workTab.goto('https://example.invalid/work');
@@ -262,9 +276,15 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
         (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id);
       assert.equal(activeId, workTabId);
       assert.equal(bgRun.foreground, false);
-      assert.equal(await panel.evaluate(async ({ winId, tabId }) =>
-        (await chrome.tabs.query({ windowId: winId })).some(tab => tab.id === tabId),
-        { winId: panelWindowId, tabId: bgRun.tabId }), false);
+      assert.equal(bgRun.inPlace, false);
+      const bgPlacement = await panel.evaluate(async (tabId) => {
+        const tab = await chrome.tabs.get(tabId);
+        const windows = await chrome.windows.getAll();
+        return { windowId: tab.windowId, active: tab.active, windowCount: windows.length };
+      }, bgRun.tabId);
+      assert.equal(bgPlacement.windowId, panelWindowId);
+      assert.equal(bgPlacement.active, false);
+      assert.equal(bgPlacement.windowCount, 1);
       await panel.bringToFront();
       await panel.getByRole('button', { name: 'Cancel collection' }).click();
       assert.equal((await finish()).issues[0]?.code, 'cancelled');
@@ -315,6 +335,99 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
       assert.equal(await panel.evaluate(async winId => (await chrome.windows.getAll()).every(win => win.id === winId), panelWindowId), true);
       await panel.getByRole('button', { name: 'Clear results' }).click();
       await panel.locator('[name=url]').waitFor();
+
+      // Mode A: in-place active-tab collection reuses the active Facebook post tab with zero new tabs/windows
+      // and never closes the user's tab on completion or mid-run navigation away.
+      html = await fixture('reel-on-demand');
+      const fbTab = await context.newPage();
+      await fbTab.goto(reel);
+      await fbTab.evaluate(() => { (globalThis as { __inPlaceMarker?: string }).__inPlaceMarker = 'kept'; });
+      const fbTabId = await panel.evaluate(async () =>
+        (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.id);
+      assert.ok(fbTabId !== undefined);
+      const tabCountBeforeModeA = await panel.evaluate(async () => (await chrome.tabs.query({})).length);
+      const winCountBeforeModeA = await panel.evaluate(async () => (await chrome.windows.getAll()).length);
+
+      await panel.locator('[name=url]').fill(reel);
+      await fbTab.bringToFront();
+      assert.equal(await panel.evaluate(async () =>
+        (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.id), fbTabId);
+      await panel.getByRole('button', { name: 'Analyze' }).evaluate(el => (el as HTMLButtonElement).click());
+
+      const inPlaceRun = await firstObservation();
+      assert.equal(inPlaceRun.inPlace, true);
+      assert.equal(inPlaceRun.tabId, fbTabId);
+      assert.equal(await panel.evaluate(async () => (await chrome.tabs.query({})).length), tabCountBeforeModeA);
+      assert.equal(await panel.evaluate(async () => (await chrome.windows.getAll()).length), winCountBeforeModeA);
+      const inPlaceRules = await panel.evaluate(() => chrome.declarativeNetRequest.getSessionRules());
+      assert.equal(inPlaceRules.length, 2);
+      assert.ok(inPlaceRules.every(rule => rule.condition.tabIds?.length === 1 && rule.condition.tabIds[0] === fbTabId));
+
+      await panel.bringToFront();
+      const inPlaceResult = await finish(true);
+      assert.equal(inPlaceResult.status, 'partial');
+      assert.equal(inPlaceResult.issues[0]?.code, 'collection_stalled');
+      assert.deepEqual(inPlaceResult.comments.map(c => c.text), ['First', 'Next batch']);
+      assert.equal(await fbTab.evaluate(() => (globalThis as { __inPlaceMarker?: string }).__inPlaceMarker), 'kept');
+
+      // Mode A with canonical target match (query param/trailing slash on active tab) also runs in place cleanly.
+      html = '<main>' + article() + '</main>';
+      await fbTab.goto(reelVariant);
+      await fbTab.evaluate(() => { (globalThis as { __inPlaceMarker?: string }).__inPlaceMarker = 'variant-kept'; });
+      await panel.locator('[name=url]').fill(reel);
+      await fbTab.bringToFront();
+      await panel.getByRole('button', { name: 'Analyze' }).evaluate(el => (el as HTMLButtonElement).click());
+      const variantRun = await firstObservation();
+      assert.equal(variantRun.inPlace, true);
+      assert.equal(variantRun.tabId, fbTabId);
+      const variantRules = await panel.evaluate(() => chrome.declarativeNetRequest.getSessionRules());
+      assert.deepEqual(variantRules.filter(rule => rule.action.type === 'allow').map(rule => rule.condition.urlFilter).sort(),
+        [`|${reel}|`, `|${reelVariant}|`].sort());
+      assert.equal(await panel.evaluate(async () => (await chrome.tabs.query({})).length), tabCountBeforeModeA);
+      assert.equal(await panel.evaluate(async () => (await chrome.windows.getAll()).length), winCountBeforeModeA);
+      await panel.bringToFront();
+      const variantResult = await finish(true);
+      assert.equal(variantResult.status, 'partial');
+      assert.equal(variantResult.comments.length, 1);
+      assert.equal(await fbTab.evaluate(() => (globalThis as { __inPlaceMarker?: string }).__inPlaceMarker), 'variant-kept');
+
+      // A wildcard in the active URL must never become part of an allow rule.
+      const unsafeVariant = reel + '/?tracking=*#extra';
+      await fbTab.evaluate(url => history.replaceState({}, '', url), unsafeVariant);
+      await panel.locator('[name=url]').fill(reel);
+      await fbTab.bringToFront();
+      await panel.getByRole('button', { name: 'Analyze' }).evaluate(el => (el as HTMLButtonElement).click());
+      const fallback = await firstObservation();
+      assert.equal(fallback.inPlace, false);
+      assert.notEqual(fallback.tabId, fbTabId);
+      assert.equal(await panel.evaluate(async id => (await chrome.tabs.get(id)).active, fallback.tabId), false);
+      const fallbackRules = await panel.evaluate(() => chrome.declarativeNetRequest.getSessionRules());
+      assert.equal(fallbackRules.length, 2);
+      for (const rule of fallbackRules) assert.deepEqual(rule.condition.tabIds, [fallback.tabId]);
+      assert.ok(fallbackRules.some(rule => rule.action.type === 'block'));
+      assert.ok(fallbackRules.some(rule => rule.action.type === 'allow' && rule.condition.isUrlFilterCaseSensitive
+        && rule.condition.urlFilter === `|${reel}|`));
+      await panel.bringToFront();
+      assert.equal((await finish()).comments.length, 1);
+      assert.equal(await panel.evaluate(async id => (await chrome.tabs.get(id)).url, fbTabId), unsafeVariant);
+
+      // Mode A mid-run navigation away fails closed with document_changed, clears DNR rules, and keeps the user's tab open.
+      html = '<main>' + article() + '</main>';
+      await fbTab.goto(reel);
+      await panel.locator('[name=url]').fill(reel);
+      await fbTab.bringToFront();
+      await panel.getByRole('button', { name: 'Analyze' }).evaluate(el => (el as HTMLButtonElement).click());
+      const navAwayRun = await firstObservation();
+      assert.equal(navAwayRun.inPlace, true);
+      assert.equal(navAwayRun.tabId, fbTabId);
+      await fbTab.evaluate(() => history.pushState({}, '', '/reel/999'));
+      await panel.bringToFront();
+      const navAwayResult = await finish(true);
+      assert.equal(navAwayResult.status, 'failed');
+      assert.equal(navAwayResult.comments.length, 0);
+      assert.equal(navAwayResult.issues[0]?.code, 'document_changed');
+      assert.equal(await panel.evaluate(async id => (await chrome.tabs.query({})).some(tab => tab.id === id), fbTabId), true);
+      await fbTab.close();
     } finally { await context.close(); }
   } finally { await rm(temp, { recursive: true, force: true }); }
 });

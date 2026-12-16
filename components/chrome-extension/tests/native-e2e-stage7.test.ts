@@ -141,11 +141,20 @@ test('Stage 7 E2E: zero-setup in-browser inference, missing-model 404 retry, ful
         await panel.goto(`chrome-extension://${extHost}/index.html`);
         const btn = (name: string | RegExp) => panel.getByRole('button', { name });
 
-        // 0. Simplified landing UI: zero-setup, no technical/demo/local-service controls
+        // 0. Simplified landing UI: zero-setup, collapsed Advanced options, no demo/local-service controls
         await panel.getByRole('heading', { name: 'Analyze a Facebook post' }).waitFor();
+        const landingToggle = panel.getByRole('button', { name: /Advanced options/i });
+        assert.equal(await landingToggle.getAttribute('aria-expanded'), 'false');
         const landingBody = await panel.locator('body').innerText();
         assert.doesNotMatch(landingBody, /Synthetic demonstration|Local NLP service|Advanced settings/i);
         await panel.getByText('Runs locally in your browser · No data leaves your device').waitFor();
+        for (const vp of [{ width: 320, height: 420 }, { width: 360, height: 600 }]) {
+          await panel.setViewportSize(vp);
+          const overflow = await panel.evaluate(() =>
+            document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+          assert.equal(overflow, false, `Unexpected landing overflow at ${vp.width}x${vp.height}`);
+        }
+        await panel.setViewportSize({ width: 380, height: 680 });
 
         // Seed collected batch
         const run = stage7Run('701');
@@ -229,6 +238,13 @@ test('Stage 7 E2E: zero-setup in-browser inference, missing-model 404 retry, ful
         await fullPage.getByLabel('Analysis statistics').waitFor();
         assert.match(await fullPage.getByLabel('Analysis statistics').innerText(), /Actionable suggestions/);
         assert.equal(await fullPage.getByRole('tab', { name: /Topics/i }).count(), 0);
+        const fullOverviewOverflow = await fullPage.evaluate(() =>
+          document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+        assert.equal(fullOverviewOverflow, false);
+        const fullBarHeight = await fullPage.getByRole('img', { name: /1 actionable and 1 other/i }).evaluate(
+          el => el.getBoundingClientRect().height,
+        );
+        assert.ok(fullBarHeight >= 8, `Expected styled breakdown bar height >= 8px in full view, got ${fullBarHeight}`);
         // Full view reused cached session analysis without re-fetching the model or touching external URLs.
         assert.equal(modelFetchCount, 2);
 

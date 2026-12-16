@@ -31,7 +31,6 @@ const CommentRow = memo(function CommentRow({
   hasParentInBatch,
   classification,
   analysisComplete,
-  analysis,
   expanded,
   highlighted,
   onToggleExpand,
@@ -42,7 +41,6 @@ const CommentRow = memo(function CommentRow({
   hasParentInBatch: boolean;
   classification: CommentClassification | undefined;
   analysisComplete: boolean;
-  analysis: Pick<AnalysisResult, 'source' | 'status' | 'capabilities'>;
   expanded: boolean;
   highlighted: boolean;
   onToggleExpand: (ref: string) => void;
@@ -53,6 +51,7 @@ const CommentRow = memo(function CommentRow({
   const scoreBadge = classification?.confidence !== undefined
     ? formatFriendlyConfidence(classification.confidence)
     : null;
+  const showFooter = long || comment.kind === 'reply' || (comment.kind === 'top_level' && replyCount > 0);
 
   return (
     <article
@@ -60,56 +59,72 @@ const CommentRow = memo(function CommentRow({
       tabIndex={-1}
       className={`${styles.commentCard} ${comment.kind === 'reply' ? styles.replyCard : ''} ${highlighted ? styles.highlighted : ''}`}
     >
-      <div className={styles.commentMeta}>
-        <span className={styles.refTag}>{comment.commentRef}</span>
-        {classification ? (
-          <span
-            className={classification.label === 'actionable' ? styles.actionableTag : styles.otherTag}
-          >
-            {classification.label === 'actionable' ? 'Actionable' : 'Other'}
-          </span>
-        ) : analysisComplete ? (
-          <span className={styles.excludedTag}>Not analyzed</span>
-        ) : null}
-        {scoreBadge && (
-          <span className={styles.scoreTag} title={scoreBadge.title}>
-            {scoreBadge.text}
-          </span>
-        )}
-        <span className={comment.kind === 'reply' ? styles.replyTag : styles.topTag}>
-          {comment.kind === 'reply' ? 'Reply' : 'Top-level'}
-        </span>
-        {comment.kind === 'reply' && (
-          hasParentInBatch && comment.parentRef ? (
-            <button
-              type="button"
-              className={styles.parentLink}
-              onClick={() => onJumpToParent(comment.parentRef!)}
+      <div className={styles.commentHeader}>
+        <div className={styles.commentBadges}>
+          {classification ? (
+            <span
+              className={classification.label === 'actionable' ? styles.actionableTag : styles.otherTag}
             >
-              <CornerDownRight size={12} aria-hidden="true" />
-              Reply to {comment.parentRef}
-            </button>
+              {classification.label === 'actionable' ? 'Actionable' : 'Other'}
+            </span>
+          ) : analysisComplete ? (
+            <span className={styles.excludedTag}>Not analyzed</span>
           ) : (
-            <span className={styles.mutedInline}>Parent not in batch</span>
-          )
-        )}
-        {comment.kind === 'top_level' && replyCount > 0 && (
-          <span className={styles.mutedInline}>
-            {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
-          </span>
+            <span className={comment.kind === 'reply' ? styles.replyTag : styles.topTag}>
+              {comment.kind === 'reply' ? 'Reply' : 'Top-level'}
+            </span>
+          )}
+          {scoreBadge && (
+            <span className={styles.scoreTag} title={scoreBadge.title}>
+              {scoreBadge.text}
+            </span>
+          )}
+        </div>
+
+        <div className={styles.commentMetaRight}>
+          {analysisComplete && comment.kind === 'reply' && (
+            <span className={styles.replyTag}>Reply</span>
+          )}
+          <span className={styles.refTag}>{comment.commentRef}</span>
+        </div>
+      </div>
+
+      <div className={styles.commentContent}>
+        <p className={styles.commentBody}>{displayText}</p>
+        {showFooter && (
+          <div className={styles.commentFooter}>
+            {long && (
+              <button
+                type="button"
+                className={styles.expandBtn}
+                aria-expanded={expanded}
+                onClick={() => onToggleExpand(comment.commentRef)}
+              >
+                {expanded ? 'Show less' : 'Show more'}
+              </button>
+            )}
+            {comment.kind === 'reply' && (
+              hasParentInBatch && comment.parentRef ? (
+                <button
+                  type="button"
+                  className={styles.parentLink}
+                  onClick={() => onJumpToParent(comment.parentRef!)}
+                >
+                  <CornerDownRight size={14} aria-hidden="true" />
+                  Reply to {comment.parentRef}
+                </button>
+              ) : (
+                <span className={styles.mutedInline}>Parent not in batch</span>
+              )
+            )}
+            {comment.kind === 'top_level' && replyCount > 0 && (
+              <span className={styles.mutedInline}>
+                {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
+              </span>
+            )}
+          </div>
         )}
       </div>
-      <p className={styles.commentBody}>{displayText}</p>
-      {long && (
-        <button
-          type="button"
-          className={styles.expandBtn}
-          aria-expanded={expanded}
-          onClick={() => onToggleExpand(comment.commentRef)}
-        >
-          {expanded ? 'Show less' : 'Show more'}
-        </button>
-      )}
     </article>
   );
 });
@@ -174,7 +189,9 @@ export function CommentsTab({
     }
     const el = document.getElementById(`comment-${pendingJumpRef}`);
     if (el) {
-      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const prefersReducedMotion = typeof window !== 'undefined'
+        && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ block: 'center', behavior: prefersReducedMotion ? 'auto' : 'smooth' });
       el.focus({ preventScroll: true });
       onFinishJump(pendingJumpRef);
     }
@@ -215,7 +232,7 @@ export function CommentsTab({
       <div className={isFullView ? styles.controlsRail : styles.controlsBlock}>
         <label className={styles.searchWrap}>
           <span className={styles.srOnly}>Search comments</span>
-          <Search size={15} className={styles.searchIcon} aria-hidden="true" />
+          <Search size={14} className={styles.searchIcon} aria-hidden="true" />
           <input
             type="search"
             value={query}
@@ -336,7 +353,6 @@ export function CommentsTab({
               hasParentInBatch={Boolean(comment.parentRef && index.byRef.has(comment.parentRef))}
               classification={classifications.get(comment.commentRef)}
               analysisComplete={analysisComplete}
-              analysis={analysis}
               expanded={expandedRefs.has(comment.commentRef)}
               highlighted={highlightedRef === comment.commentRef}
               onToggleExpand={onToggleExpand}

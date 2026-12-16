@@ -5,6 +5,7 @@ import type { CommentRecord } from '../../facebook-collector/src/contracts.ts';
 import { failure } from '../../facebook-collector/src/result.ts';
 import type { Run } from '../app/protocol.ts';
 import {
+  collectionTab,
   filterIndexedComments,
   formatDuration,
   indexComments,
@@ -57,6 +58,28 @@ function makeRun(overrides: Partial<Run> = {}): Run {
     ...overrides,
   };
 }
+
+test('opening guidance and diagnostics identify the tab used for collection', () => {
+  for (const [flags, mode, opening] of [
+    [{ inPlace: true, foreground: false }, 'Existing post tab', /existing tab/],
+    [{ inPlace: true, foreground: true }, 'Existing post tab', /existing tab/],
+    [{ inPlace: false, foreground: true }, 'Foreground tab', /new foreground tab/],
+    [{ foreground: false }, 'Background tab', /new background tab/],
+  ] as const) {
+    const run = makeRun(flags);
+    assert.match(collectionTab(run).opening, opening);
+    assert.equal(summarizeOutcome(run).diagnostics.find(row => row.label === 'Collection mode')?.value,
+      `${mode} · Automatic limits`);
+  }
+});
+
+test('interruption guidance also applies to a reused post tab', () => {
+  for (const code of ['tab_closed', 'tab_interrupted'] as const) {
+    const outcome = summarizeOutcome(makeRun({ inPlace: true, result: failure(null, false, code, 'Interrupted.') }));
+    assert.doesNotMatch(`${outcome.headline} ${outcome.guidance}`, /temporary|background/i);
+    assert.match(outcome.guidance ?? '', /Reopen the post/);
+  }
+});
 
 test('indexes 500 comments, counts linked and unlinked replies, and filters by text, ref, and kind', () => {
   const comments: CommentRecord[] = [];

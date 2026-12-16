@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import math
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from civiclens_nlp.artifacts import load_checkpoint, save_checkpoint
@@ -16,6 +20,7 @@ from civiclens_nlp.predict import (
     ContractValidationError,
     analyze_batch_with_checkpoint,
 )
+from civiclens_nlp.topics import TopicConfig, discover_topics
 from civiclens_nlp.train import train_and_evaluate_dev
 
 from .synthetic_fixtures import SyntheticReleaseArtifact, make_collection_batch
@@ -62,7 +67,7 @@ def validate_v1_analysis_result(result: dict[str, Any], request: dict[str, Any])
     topics = result.get("topics")
     if (
         not isinstance(topics, dict)
-        or topics.get("status") not in {"available", "insufficient_input", "failed", "unavailable"}
+        or topics.get("status") not in ("available", "insufficient_input", "failed", "unavailable")
         or not isinstance(topics.get("overlappingAssignments"), bool)
         or not isinstance(topics.get("items"), list)
         or not isinstance(topics.get("unassignedCommentRefs"), list)
@@ -96,6 +101,26 @@ def validate_v1_analysis_result(result: dict[str, Any], request: dict[str, Any])
         or abs(actual_rate - expected_rate) > 1e-6
     ):
         return "Actionable rate must equal actionable / analyzed."
+
+    if result["status"] != "complete":
+        if (
+            counts["analyzed"] != 0
+            or len(classifications) != 0
+            or len(topics["items"]) != 0
+            or len(topics["unassignedCommentRefs"]) != 0
+            or topics["status"] == "available"
+        ):
+            return "Failed or unavailable analysis must not expose classification counts or topics."
+        issue = result.get("issue")
+        if (
+            not isinstance(issue, dict)
+            or not isinstance(issue.get("code"), str)
+            or not issue["code"].strip()
+            or not isinstance(issue.get("message"), str)
+            or not issue["message"].strip()
+        ):
+            return "Failed or unavailable analysis must include a user-safe issue."
+        return None
 
     batch_comments = request["batch"]["comments"]
     batch_by_ref = {c["commentRef"]: c for c in batch_comments}
@@ -156,6 +181,63 @@ def validate_v1_analysis_result(result: dict[str, Any], request: dict[str, Any])
             if not isinstance(ref, str) or ref not in actionable_refs or ref in seen_unassigned:
                 return f"Invalid unassigned ref {ref}"
             seen_unassigned.add(ref)
+        return None
+
+    if "reason" in topics:
+        return "Available topic analysis must omit reason."
+    if actionable_count == 0 or len(topics["items"]) == 0:
+        return "Available topics require at least one actionable suggestion and topic group."
+
+    topic_ids: set[str] = set()
+    assigned_refs: set[str] = set()
+    for topic in topics["items"]:
+        if not isinstance(topic, dict):
+            return "Invalid or duplicate topic definition."
+        topic_id = topic.get("topicId")
+        label = topic.get("label")
+        if (
+            not isinstance(topic_id, str)
+            or not topic_id.strip()
+            or topic_id in topic_ids
+            or not isinstance(label, str)
+            or not label.strip()
+        ):
+            return "Invalid or duplicate topic definition."
+        keywords = topic.get("keywords")
+        comment_refs = topic.get("commentRefs")
+        if (
+            not isinstance(keywords, list)
+            or not keywords
+            or not all(isinstance(kw, str) and kw.strip() for kw in keywords)
+            or not isinstance(comment_refs, list)
+            or not comment_refs
+        ):
+            return f"Topic {topic_id} must include valid keywords and supporting comments."
+        topic_ids.add(topic_id)
+        local_refs: set[str] = set()
+        for ref in comment_refs:
+            if not isinstance(ref, str) or ref not in actionable_refs:
+                return f"Topic {topic_id} references non-actionable comment {ref}."
+            if ref in local_refs:
+                return f"Topic {topic_id} repeats comment {ref}."
+            if not topics["overlappingAssignments"] and ref in assigned_refs:
+                return f"Non-overlapping topics cannot repeat comment {ref}."
+            local_refs.add(ref)
+            assigned_refs.add(ref)
+
+    unassigned_set: set[str] = set()
+    for ref in topics["unassignedCommentRefs"]:
+        if (
+            not isinstance(ref, str)
+            or ref not in actionable_refs
+            or ref in assigned_refs
+            or ref in unassigned_set
+        ):
+            return f"Invalid unassigned actionable reference {ref}."
+        unassigned_set.add(ref)
+
+    if len(assigned_refs) + len(unassigned_set) != len(actionable_refs):
+        return "Assigned plus unassigned topic references must cover all actionable suggestions."
     return None
 
 
@@ -168,6 +250,8 @@ def test_typescript_analysis_contract_v1_symbols_remain_synced() -> None:
         "export type AnalysisSource = 'model' | 'synthetic_demo' | 'none';",
         "export type AnalysisStatus = 'complete' | 'failed' | 'unavailable';",
         "export type TopicAvailability = 'available' | 'insufficient_input' | 'failed' | 'unavailable';",
+        "export interface DiscoveredTopic {",
+        "export interface TopicAnalysis {",
         "includeRepliesInAnalysis: boolean;",
         "supportsConfidence: boolean;",
         "confidenceCalibrated: boolean;",
@@ -380,3 +464,302 @@ def test_predict_output_satisfies_v1_contract_across_cross_component_scenarios(
     for bad_req in bad_requests:
         with pytest.raises(ContractValidationError):
             analyze_batch_with_checkpoint(bad_req, lr_ckpt)
+
+
+class _DeterministicCivicTopicEmbedder:
+    """Offline deterministic embedder for cross-component topic contract alignment tests."""
+
+    _CUES: tuple[tuple[str, ...], ...] = (
+        ("drainage", "kanal", "canal", "baha", "flood", "flooding", "culvert", "gutter"),
+        ("streetlight", "ilaw", "poste", "lamp", "madilim", "pundido", "bulb", "dark"),
+    )
+
+    def __init__(self, dim: int = 64) -> None:
+        self.dim = dim
+
+    @staticmethod
+    def _unit_jitter(seed_text: str, dim: int) -> np.ndarray:
+        digest = hashlib.sha256(seed_text.encode("utf-8")).digest()
+        rng = np.random.default_rng(int.from_bytes(digest[:8], "little"))
+        vec = rng.normal(0.0, 1.0, size=dim)
+        return vec / np.linalg.norm(vec)
+
+    def embed(self, texts: Sequence[str]) -> np.ndarray:
+        rows: list[np.ndarray] = []
+        for text in texts:
+            lowered = text.lower()
+            matched = [
+                idx
+                for idx, cues in enumerate(self._CUES)
+                if any(cue in lowered for cue in cues)
+            ]
+            if matched:
+                base = np.zeros(self.dim, dtype=np.float64)
+                for idx in matched:
+                    base[idx] += 1.0
+                jitter = self._unit_jitter(f"align-jitter::{text}", self.dim)
+                jitter[: len(self._CUES)] = 0.0
+                vec = base + 0.20 * jitter
+            else:
+                vec = self._unit_jitter(f"align-outlier::{text}", self.dim)
+                vec[: len(self._CUES)] = 0.0
+            rows.append(vec / np.linalg.norm(vec))
+        return np.vstack(rows)
+
+
+def test_discover_topics_available_output_aligns_with_v1_analysis_contract() -> None:
+    """Use fixed synthetic classifications so contract checks require no classifier training."""
+    # Strictly invented bilingual civic comments across two themes + outliers + other + excluded replies.
+    comments = [
+        {"commentRef": "d1", "parentRef": None, "kind": "top_level", "text": "Please patch and unclog the drainage canal along Zone 1 before heavy flooding."},
+        {"commentRef": "d2", "parentRef": None, "kind": "top_level", "text": "Pakiayos po ang baradong kanal at sirang drainage culvert sa Barangay Uno."},
+        {"commentRef": "d3", "parentRef": None, "kind": "top_level", "text": "Kindly dredge the blocked drainage gutter near the public market to stop flooding."},
+        {"commentRef": "d4", "parentRef": None, "kind": "top_level", "text": "Please inspect the clogged storm drainage canal beside North Diversion Avenue."},
+        {"commentRef": "d5", "parentRef": None, "kind": "top_level", "text": "Paki-check po ang baradong kanal at baha sa tapat ng school entrance."},
+        {"commentRef": "d6", "parentRef": None, "kind": "top_level", "text": "Please repair the damaged drainage grate and flooded canal along Mabini road."},
+        {"commentRef": "s1", "parentRef": None, "kind": "top_level", "text": "Please repair the busted streetlight bulb along the main market crosswalk."},
+        {"commentRef": "s2", "parentRef": None, "kind": "top_level", "text": "Pakiayos po ang pundido na streetlight ilaw sa poste malapit sa library."},
+        {"commentRef": "s3", "parentRef": None, "kind": "top_level", "text": "Kindly install a working streetlight lamp beside the dark pedestrian footbridge."},
+        {"commentRef": "s4", "parentRef": None, "kind": "top_level", "text": "Please replace the broken streetlight fixture along Zone 2 where it is dark."},
+        {"commentRef": "s5", "parentRef": None, "kind": "top_level", "text": "Paki-check po ang madilim na poste at sirang streetlight sa kanto ng klinika."},
+        {"commentRef": "s6", "parentRef": None, "kind": "top_level", "text": "Kindly restore the busted streetlight lamp post near the barangay clinic."},
+        {"commentRef": "o1", "parentRef": None, "kind": "top_level", "text": "Please repaint the faded chess tables inside the heritage museum courtyard."},
+        {"commentRef": "o2", "parentRef": None, "kind": "top_level", "text": "Kindly calibrate the public weighing scale inside the wet market entrance."},
+        {"commentRef": "n1", "parentRef": None, "kind": "top_level", "text": "Salamat po sa malinaw na abiso sa mga motorista."},
+        {"commentRef": "n2", "parentRef": None, "kind": "top_level", "text": "Thank you for sharing the bulletin update today."},
+        {"commentRef": "r1", "parentRef": "d1", "kind": "reply", "text": "Please inspect the drainage canal near the bridge too."},
+        {"commentRef": "r2", "parentRef": "n1", "kind": "reply", "text": "Noted po salamat!"},
+    ]
+    for records, expected in ((comments, "available"), (comments[:4], "insufficient_input")):
+        batch = make_collection_batch(
+            status="complete", include_replies_in_collection=True, comments=records,
+        )
+        scope = {"includeRepliesInAnalysis": False}
+        req = {"schemaVersion": 1, "batch": batch, "scope": scope}
+        classifications = [
+            {"commentRef": c["commentRef"], "label": "other" if c["commentRef"] in {"n1", "n2"} else "actionable"}
+            for c in records if c["kind"] == "top_level"
+        ]
+        texts = {c["commentRef"]: c["text"] for c in records}
+        pairs = [
+            (c["commentRef"], texts[c["commentRef"]])
+            for c in classifications if c["label"] == "actionable"
+        ]
+        discovered = discover_topics(
+            pairs, config=TopicConfig(min_actionable=10), embedder=_DeterministicCivicTopicEmbedder(),
+        )
+        assert discovered["status"] == expected
+        if expected == "available":
+            assert "reason" not in discovered
+            assert discovered["overlappingAssignments"] is False
+            assert len(discovered["items"]) == 2
+        analyzed = len(classifications)
+        result = {
+            "schemaVersion": 1, "postRef": batch["postRef"], "scope": scope,
+            "source": "model", "providerVersion": "synthetic-contract-test", "status": "complete",
+            "capabilities": {"supportsConfidence": False, "confidenceCalibrated": False},
+            "counts": {
+                "collected": len(records), "analyzed": analyzed, "actionable": len(pairs),
+                "other": analyzed - len(pairs), "excludedByScope": len(records) - analyzed,
+                "unprocessed": 0, "actionableRate": len(pairs) / analyzed,
+            },
+            "classifications": classifications, "topics": discovered,
+        }
+        assert validate_v1_analysis_result(result, req) is None
+
+
+def test_v1_validator_rejects_invalid_available_topic_payloads() -> None:
+    """Verify `validate_v1_analysis_result` mirrors full `analysis-contract.ts` topic invariants."""
+    comments = [
+        {"commentRef": "a1", "parentRef": None, "kind": "top_level", "text": "Please clear the clogged drainage canal."},
+        {"commentRef": "a2", "parentRef": None, "kind": "top_level", "text": "Kindly fix the flooded culvert drain."},
+        {"commentRef": "a3", "parentRef": None, "kind": "top_level", "text": "Please repair the busted streetlight bulb."},
+        {"commentRef": "a4", "parentRef": None, "kind": "top_level", "text": "Kindly repaint the library reading tables."},
+        {"commentRef": "o1", "parentRef": None, "kind": "top_level", "text": "Salamat po sa maagang abiso!"},
+        {"commentRef": "r1", "parentRef": "a1", "kind": "reply", "text": "Please check the side gutter too."},
+    ]
+    batch = make_collection_batch(
+        status="complete",
+        include_replies_in_collection=True,
+        comments=comments,
+    )
+    request = {
+        "schemaVersion": 1,
+        "batch": batch,
+        "scope": {"includeRepliesInAnalysis": False},
+    }
+    valid_result: dict[str, Any] = {
+        "schemaVersion": 1,
+        "postRef": batch["postRef"],
+        "source": "model",
+        "providerVersion": "civiclens-nlp-synthetic-test",
+        "scope": {"includeRepliesInAnalysis": False},
+        "capabilities": {"supportsConfidence": True, "confidenceCalibrated": True},
+        "status": "complete",
+        "counts": {
+            "collected": 6,
+            "analyzed": 5,
+            "actionable": 4,
+            "other": 1,
+            "excludedByScope": 1,
+            "unprocessed": 0,
+            "actionableRate": 4 / 5,
+        },
+        "classifications": [
+            {"commentRef": "a1", "label": "actionable", "confidence": 0.91},
+            {"commentRef": "a2", "label": "actionable", "confidence": 0.88},
+            {"commentRef": "a3", "label": "actionable", "confidence": 0.85},
+            {"commentRef": "a4", "label": "actionable", "confidence": 0.72},
+            {"commentRef": "o1", "label": "other", "confidence": 0.11},
+        ],
+        "topics": {
+            "status": "available",
+            "overlappingAssignments": False,
+            "items": [
+                {
+                    "topicId": "topic-1",
+                    "label": "drainage canal · culvert",
+                    "keywords": ["drainage canal", "culvert"],
+                    "commentRefs": ["a1", "a2"],
+                },
+                {
+                    "topicId": "topic-2",
+                    "label": "busted streetlight · bulb",
+                    "keywords": ["busted streetlight", "bulb"],
+                    "commentRefs": ["a3"],
+                },
+            ],
+            "unassignedCommentRefs": ["a4"],
+        },
+    }
+
+    assert validate_v1_analysis_result(valid_result, request) is None
+
+    # Valid overlapping assignment case: ref shared across two topics while covering all actionable refs.
+    valid_overlapping = copy.deepcopy(valid_result)
+    valid_overlapping["topics"]["overlappingAssignments"] = True
+    valid_overlapping["topics"]["items"][1]["commentRefs"] = ["a2", "a3"]
+    assert validate_v1_analysis_result(valid_overlapping, request) is None
+
+    def mutated(fn: Any) -> dict[str, Any]:
+        clone = copy.deepcopy(valid_result)
+        fn(clone)
+        return clone
+
+    invalid_cases: list[tuple[str, dict[str, Any]]] = [
+        ("malformed status", mutated(lambda r: r["topics"].update(status=[]))),
+        # Non-actionable references (other, excluded reply, unknown).
+        (
+            "non-actionable other ref in topic",
+            mutated(lambda r: r["topics"]["items"][0]["commentRefs"].append("o1")),
+        ),
+        (
+            "excluded reply ref in topic",
+            mutated(lambda r: r["topics"]["items"][0]["commentRefs"].append("r1")),
+        ),
+        (
+            "unknown ref in topic",
+            mutated(lambda r: r["topics"]["items"][0]["commentRefs"].append("unknown-ref")),
+        ),
+        (
+            "non-actionable ref in unassigned",
+            mutated(lambda r: r["topics"]["unassignedCommentRefs"].append("o1")),
+        ),
+        # Missing actionable references (incomplete partition).
+        (
+            "missing actionable ref from unassigned",
+            mutated(lambda r: r["topics"].__setitem__("unassignedCommentRefs", [])),
+        ),
+        (
+            "missing actionable ref from items",
+            mutated(lambda r: r["topics"]["items"][0].__setitem__("commentRefs", ["a1"])),
+        ),
+        # Duplicate references (intra-topic, cross-topic non-overlapping, assigned+unassigned, duplicate unassigned).
+        (
+            "duplicate ref within same topic",
+            mutated(lambda r: r["topics"]["items"][0].__setitem__("commentRefs", ["a1", "a1", "a2"])),
+        ),
+        (
+            "duplicate ref across non-overlapping topics",
+            mutated(lambda r: r["topics"]["items"][1].__setitem__("commentRefs", ["a2", "a3"])),
+        ),
+        (
+            "ref both assigned and unassigned",
+            mutated(lambda r: r["topics"].__setitem__("unassignedCommentRefs", ["a1", "a4"])),
+        ),
+        (
+            "duplicate ref in unassignedCommentRefs",
+            mutated(lambda r: r["topics"].__setitem__("unassignedCommentRefs", ["a4", "a4"])),
+        ),
+        # Empty / blank / malformed keywords.
+        (
+            "empty keywords list",
+            mutated(lambda r: r["topics"]["items"][0].__setitem__("keywords", [])),
+        ),
+        (
+            "blank keyword string",
+            mutated(lambda r: r["topics"]["items"][0].__setitem__("keywords", ["drainage", "   "])),
+        ),
+        (
+            "non-string keyword",
+            mutated(lambda r: r["topics"]["items"][0].__setitem__("keywords", ["drainage", 42])),
+        ),
+        # Reason must be omitted when status == "available".
+        (
+            "reason present on available topics",
+            mutated(lambda r: r["topics"].__setitem__("reason", "Topics discovered.")),
+        ),
+        (
+            "None reason key present on available topics",
+            mutated(lambda r: r["topics"].__setitem__("reason", None)),
+        ),
+        # Structural invariants: empty items, duplicate/blank topicId, blank label, empty commentRefs.
+        (
+            "empty items on available topics",
+            mutated(
+                lambda r: r["topics"].update(
+                    {"items": [], "unassignedCommentRefs": ["a1", "a2", "a3", "a4"]}
+                )
+            ),
+        ),
+        (
+            "duplicate topicId",
+            mutated(lambda r: r["topics"]["items"][1].__setitem__("topicId", "topic-1")),
+        ),
+        (
+            "blank topicId",
+            mutated(lambda r: r["topics"]["items"][0].__setitem__("topicId", "   ")),
+        ),
+        (
+            "blank label",
+            mutated(lambda r: r["topics"]["items"][0].__setitem__("label", "")),
+        ),
+        (
+            "empty commentRefs",
+            mutated(lambda r: r["topics"]["items"][1].__setitem__("commentRefs", [])),
+        ),
+        # Non-complete analysis status cannot expose available topics.
+        (
+            "failed analysis with available topics",
+            mutated(
+                lambda r: r.update(
+                    {
+                        "status": "failed",
+                        "issue": {"code": "err", "message": "Failed"},
+                    }
+                )
+            ),
+        ),
+    ]
+
+    for case_name, bad_payload in invalid_cases:
+        err = validate_v1_analysis_result(bad_payload, request)
+        assert isinstance(err, str) and err.strip(), f"Expected validation error for: {case_name}"
+
+    # Zero actionable comments with topics.status == "available" must be rejected.
+    zero_actionable = copy.deepcopy(valid_result)
+    zero_actionable["counts"].update({"actionable": 0, "other": 5, "actionableRate": 0.0})
+    zero_actionable["classifications"] = [
+        {**c, "label": "other", "confidence": 0.1} for c in zero_actionable["classifications"]
+    ]
+    assert validate_v1_analysis_result(zero_actionable, request) is not None

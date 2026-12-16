@@ -1,10 +1,10 @@
 # NLP engine
 
-Owns actionable suggestion classification, deterministic Filipino-English text normalization, reproducible model training and evaluation, leak-free OOF calibration and thresholding, statistical model comparison, checkpoint verification, and (in a later approved phase) topic modeling. Source retrieval and browser UI remain in their respective components.
+Owns actionable suggestion classification, deterministic Filipino-English text normalization, reproducible model training and evaluation, leak-free OOF calibration and thresholding, statistical model comparison, checkpoint verification, and optional local topic discovery. Source retrieval and browser UI remain in their respective components.
 
 - **Training input:** an external versioned labeled release (`training.zip` or external directory kept outside Git) with verified SHA-256 digests and split integrity.
 - **Analysis input:** a validated v1 comment batch (`AnalysisRequest`).
-- **Analysis output:** comment classifications (and future topics) conforming to the [shared contracts](../../contracts/README.md) and [analysis-contract.ts](../chrome-extension/app/analysis-contract.ts).
+- **Analysis output:** comment classifications and separate topic results conforming to the [shared contracts](../../contracts/README.md) and [analysis-contract.ts](../chrome-extension/app/analysis-contract.ts).
 
 ## Package structure (`DEV-T005A` + `DEV-T006A` + `DEV-T008B`)
 
@@ -23,7 +23,8 @@ components/nlp-engine/
     evaluate.py                  # Metrics, PR-AUC, ECE/reliability bins, PR sweep, paired cluster bootstrap diff, sanitized errors
     artifacts.py                 # External-only checkpoint serializer (model.joblib + metadata.json) with reload parity check
     predict.py                   # Pure batch inference mapper aligned with analysis-contract.ts (honest confidenceCalibrated)
-    api.py                       # Loopback-only FastAPI/Uvicorn local inference service (/health, /metadata, /v1/analyze)
+    api.py                       # Loopback-only FastAPI/Uvicorn local inference service (/health, /metadata, /v1/analyze, /v1/topics)
+    topics.py                    # Local topic discovery over actionable comments
     cli.py / __main__.py         # `verify-data`, `train-dev`, `compare-runs`, and `serve` CLIs
   tests/                         # Strictly synthetic unit tests (zero live/restricted comments)
 ```
@@ -129,10 +130,22 @@ Keep the terminal open while classifying. Stop the process with Ctrl+C. The clea
 - **Bounded payloads:** Defaults to `max_body_bytes = 1_048_576` (1 MiB, enforced on both `Content-Length` and streamed bytes → `413`), `max_comments = 1_000` (`413`), and `max_comment_chars = 10_000` (`422`). Invalid JSON returns `400`; contract violations return `422`.
 - **Zero PII / retention:** Uvicorn access logging is disabled (`access_log=False`, `log_level="warning"`), responses set `Cache-Control: no-store`, and no comment text, token, or local filesystem path is echoed in logs or HTTP error bodies.
 
+#### Optional local topic discovery
+
+Topics are off by default. The base lockfile excludes the optional `topics` dependencies in [pyproject.toml](pyproject.toml). From the repository root, install them in a compatible environment with `python -m pip install -e "components/nlp-engine[topics]"`. Supply a trusted local Sentence Transformers model separately. Append `--enable-topics --embedding-model-dir "<local-model-directory>"` to the authenticated `serve` example above. To pin the embedding directory, add `--embedding-expected-sha256 <trusted-manifest-digest>` using the [directory digest format](src/civiclens_nlp/topics.py).
+
+`GET /metadata` reports `topics.enabled` and `topics.providerVersion`. The flag indicates configuration only. The service loads the embedding model on demand from local files. Send only already-classified actionable comments to `POST /v1/topics` with the same authentication and limits as `/v1/analyze`. Use opaque references, which are returned to the caller.
+
+```json
+{"schemaVersion":1,"postRef":"p1","actionableComments":[{"commentRef":"c1","text":"Please clear the drainage canal."}]}
+```
+
+With Topics enabled, this example returns `insufficient_input`. Discovery requires at least ten distinct usable suggestions and may still find no supported groups. A disabled or missing provider returns `unavailable` for a sufficient batch. Processing failures can return `failed`. Only `available` contains groups. The separate request leaves `/v1/analyze` unchanged. Topic quality remains unvalidated and the extension UI stays hidden.
+
 ## Governance & evaluation boundaries
 
 - **Exploratory vs formal evaluation:** The `v2` derived training package (`authoritative: false`) is suitable for exploratory `dev.csv` development only; it is not a final research release and does not embed row-level human-verification decisions for the 300-comment sample.
 - **Holdout protection.** Both `train-dev` and `compare-runs` set `allow_test=False`. The loader hashes archive members for provenance and leaves `test.csv` undecoded, unparsed and unscored. OOF calibration (`sigmoid`/`isotonic`) and OOF threshold selection (`oof_f1`/`oof_precision_floor`) fit exclusively on train-only post-grouped folds and never inspect `dev.csv`.
 - **Honest calibration signaling:** `confidenceCalibrated` is set to `true` ONLY when leak-free OOF calibration is fitted on natural-prevalence `train_natural.csv`. Uncalibrated models and models fitted on undersampled `train_balanced.csv` remain `confidenceCalibrated: false`.
 - **Data & artifact hygiene:** Never extract restricted CSVs or write `model.joblib` binaries inside the Git worktree (`save_checkpoint()` refuses targets inside the active project or non-home Git worktrees by default). Shareable aggregate summaries belong under [experiments](../../experiments/README.md).
-- **Open Phase 6 items:** Topic modeling, cue-feature circularity ablations, reply analysis policy (`includeRepliesInAnalysis` defaults to `false`), and comprehensive end-to-end browser QA remain outside this integration.
+- **Open Phase 6 items:** Topic quality validation, cue-feature circularity ablations, reply analysis policy (`includeRepliesInAnalysis` defaults to `false`), and comprehensive end-to-end browser QA remain outside this integration.

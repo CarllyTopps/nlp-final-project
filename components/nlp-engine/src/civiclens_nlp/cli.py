@@ -201,6 +201,15 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     are never passed via CLI arguments or recorded in process command lines.
     """
     token = os.environ.get(API_TOKEN_ENV_VAR, "")
+    embedding_model_dir: Path | None = None
+    if args.embedding_model_dir is not None:
+        if not args.embedding_model_dir.strip():
+            print(
+                "Configuration error: embedding_model_dir must be a non-empty path.",
+                file=sys.stderr,
+            )
+            return 2
+        embedding_model_dir = Path(args.embedding_model_dir)
     try:
         config = ServiceConfig(
             host=args.host,
@@ -212,6 +221,9 @@ def _cmd_serve(args: argparse.Namespace) -> int:
             max_body_bytes=args.max_body_bytes,
             max_comments=args.max_comments,
             max_comment_chars=args.max_comment_chars,
+            enable_topics=bool(args.enable_topics),
+            embedding_model_dir=embedding_model_dir,
+            embedding_expected_sha256=args.embedding_expected_sha256,
         )
     except ValueError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
@@ -391,6 +403,22 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=10_000,
         help="Maximum characters per individual comment (default: 10000).",
+    )
+    s.add_argument(
+        "--enable-topics",
+        action="store_true",
+        default=False,
+        help="Opt in to local topic discovery on POST /v1/topics (default: disabled).",
+    )
+    s.add_argument(
+        "--embedding-model-dir",
+        default=None,
+        help="Optional local directory containing a verified offline topic embedding model.",
+    )
+    s.add_argument(
+        "--embedding-expected-sha256",
+        default=None,
+        help="Optional pinned 64-character SHA-256 manifest digest for the topic embedding model directory.",
     )
     s.set_defaults(func=_cmd_serve)
 

@@ -28,14 +28,22 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from .artifacts import LoadedCheckpoint, load_checkpoint
 from .loader import ChecksumMismatchError
 from .predict import ContractValidationError, analyze_batch_with_checkpoint
+from .topics import (
+    EmbeddingProvider,
+    SentenceTransformerEmbedder,
+    TopicInputError,
+    discover_topics,
+)
 
 API_SCHEMA_VERSION: int = 1
 API_TOKEN_ENV_VAR: str = "CIVICLENS_API_TOKEN"
 MIN_API_TOKEN_LENGTH: int = 16
 LOOPBACK_HOST = "127.0.0.1"
+TOPICS_PROVIDER_VERSION: str = "civiclens-topics-0.1.0"
 
 _CHROME_EXTENSION_ORIGIN_RE = re.compile(r"^chrome-extension://[A-Za-z0-9_-]+$")
 _SAFE_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _is_positive_int(value: Any) -> bool:
@@ -106,6 +114,9 @@ class ServiceConfig:
     max_body_bytes: int = 1_048_576
     max_comments: int = 1_000
     max_comment_chars: int = 10_000
+    enable_topics: bool = False
+    embedding_model_dir: Path | None = None
+    embedding_expected_sha256: str | None = None
 
     def __post_init__(self) -> None:
         if self.host != LOOPBACK_HOST:
@@ -142,6 +153,31 @@ class ServiceConfig:
             raise ValueError("max_comments must be a positive integer.")
         if not _is_positive_int(self.max_comment_chars):
             raise ValueError("max_comment_chars must be a positive integer.")
+
+        if not isinstance(self.enable_topics, bool):
+            raise ValueError("enable_topics must be a bool.")
+
+        if isinstance(self.embedding_model_dir, str):
+            if not self.embedding_model_dir.strip():
+                raise ValueError("embedding_model_dir must be a non-empty Path or None.")
+            object.__setattr__(self, "embedding_model_dir", Path(self.embedding_model_dir))
+        elif self.embedding_model_dir is not None and not isinstance(
+            self.embedding_model_dir, Path
+        ):
+            raise ValueError("embedding_model_dir must be a Path or None.")
+
+        if self.embedding_expected_sha256 is not None:
+            if not isinstance(
+                self.embedding_expected_sha256, str
+            ) or not _SHA256_HEX_RE.fullmatch(self.embedding_expected_sha256.strip().lower()):
+                raise ValueError(
+                    "embedding_expected_sha256 must be a 64-character hexadecimal SHA-256 string when provided."
+                )
+            object.__setattr__(
+                self,
+                "embedding_expected_sha256",
+                self.embedding_expected_sha256.strip().lower(),
+            )
 
 
 def verify_api_token(headers: Mapping[str, str], expected_token: str) -> bool:
@@ -232,10 +268,68 @@ def _extract_model_sha256(metadata: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _validate_topics_request(payload: Any) -> list[tuple[str, str]]:
+    """Validate the v1 POST /v1/topics request payload without echoing untrusted values."""
+    if not isinstance(payload, dict):
+        raise _ApiError(422, "invalid_request", "Invalid topics request payload.")
+
+    schema_version = payload.get("schemaVersion")
+    if isinstance(schema_version, bool) or schema_version != API_SCHEMA_VERSION:
+        raise _ApiError(
+            422,
+            "invalid_request",
+            "Unsupported topics request version (expected 1).",
+        )
+
+    post_ref = payload.get("postRef")
+    if not isinstance(post_ref, str) or not post_ref.strip():
+        raise _ApiError(422, "invalid_request", "Invalid post reference.")
+
+    actionable_comments = payload.get("actionableComments")
+    if not isinstance(actionable_comments, list):
+        raise _ApiError(422, "invalid_request", "Malformed actionableComments list.")
+
+    pairs: list[tuple[str, str]] = []
+    seen_refs: set[str] = set()
+    for item in actionable_comments:
+        if not isinstance(item, dict):
+            raise _ApiError(
+                422,
+                "invalid_request",
+                "Malformed comment record in actionableComments.",
+            )
+        ref = item.get("commentRef")
+        text = item.get("text")
+        # Escaped lone surrogates survive json.loads but cannot be sent as UTF-8.
+        try:
+            for value in (ref, text):
+                if isinstance(value, str):
+                    value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise _ApiError(400, "invalid_json", "Request body must be valid JSON.") from None
+        if not isinstance(ref, str) or not ref.strip() or ref in seen_refs:
+            raise _ApiError(
+                422,
+                "invalid_request",
+                "Invalid or duplicate commentRef in actionableComments.",
+            )
+        if not isinstance(text, str):
+            raise _ApiError(
+                422,
+                "invalid_request",
+                "Comment text in actionableComments must be a string.",
+            )
+        seen_refs.add(ref)
+        pairs.append((ref, text))
+
+    return pairs
+
+
 def create_app(
     config: ServiceConfig,
     *,
     checkpoint: LoadedCheckpoint | None = None,
+    topic_embedder: EmbeddingProvider | None = None,
 ) -> FastAPI:
     """Build the local FastAPI inference application backed by a verified checkpoint."""
     if not isinstance(config, ServiceConfig):
@@ -259,6 +353,18 @@ def create_app(
     threshold = float(loaded.decision_threshold)
     if not math.isfinite(threshold):
         raise ValueError("Loaded checkpoint decision_threshold must be finite.")
+
+    resolved_topic_embedder: EmbeddingProvider | None = None
+    if topic_embedder is not None:
+        if not isinstance(topic_embedder, EmbeddingProvider):
+            raise TypeError("topic_embedder must implement EmbeddingProvider.")
+        resolved_topic_embedder = topic_embedder
+    elif config.enable_topics and config.embedding_model_dir is not None:
+        resolved_topic_embedder = SentenceTransformerEmbedder(
+            model_dir=config.embedding_model_dir,
+            expected_sha256=config.embedding_expected_sha256,
+            local_files_only=True,
+        )
 
     app = FastAPI(
         title="CivicLens Local NLP Inference Service",
@@ -347,6 +453,10 @@ def create_app(
                 "maxComments": config.max_comments,
                 "maxCommentChars": config.max_comment_chars,
             },
+            "topics": {
+                "enabled": bool(config.enable_topics),
+                "providerVersion": TOPICS_PROVIDER_VERSION if config.enable_topics else None,
+            },
         }
 
     @app.post("/v1/analyze")
@@ -428,6 +538,103 @@ def create_app(
             )
 
         return JSONResponse(status_code=200, content=result)
+
+    @app.post("/v1/topics")
+    async def topics(request: Request) -> JSONResponse:
+        if not verify_api_token(request.headers, config.api_token):
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "code": "unauthorized",
+                    "message": "Missing or invalid authentication token.",
+                },
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        raw_body = await _read_bounded_body(request, config.max_body_bytes)
+        try:
+            payload = json.loads(
+                raw_body.decode("utf-8"),
+                parse_constant=_reject_json_constant,
+            )
+        except (ValueError, RecursionError):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "code": "invalid_json",
+                    "message": "Request body must be valid JSON.",
+                },
+            )
+
+        if isinstance(payload, dict):
+            raw_comments = payload.get("actionableComments")
+            if isinstance(raw_comments, list):
+                if len(raw_comments) > config.max_comments:
+                    return JSONResponse(
+                        status_code=413,
+                        content={
+                            "code": "batch_too_large",
+                            "message": (
+                                f"Batch exceeds maximum allowed comment count of "
+                                f"{config.max_comments}."
+                            ),
+                        },
+                    )
+                for comment in raw_comments:
+                    if isinstance(comment, dict):
+                        text = comment.get("text")
+                        if isinstance(text, str) and len(text) > config.max_comment_chars:
+                            return JSONResponse(
+                                status_code=422,
+                                content={
+                                    "code": "comment_too_long",
+                                    "message": (
+                                        f"Comment text exceeds maximum allowed length of "
+                                        f"{config.max_comment_chars} characters."
+                                    ),
+                                },
+                            )
+
+        pairs = _validate_topics_request(payload)
+
+        if not config.enable_topics:
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "status": "unavailable",
+                    "reason": "Topic modeling is not enabled on this service.",
+                    "overlappingAssignments": False,
+                    "items": [],
+                    "unassignedCommentRefs": [ref for ref, _ in pairs],
+                },
+            )
+
+        try:
+            topic_result = discover_topics(
+                pairs,
+                embedder=resolved_topic_embedder,
+            )
+        except TopicInputError:
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "code": "invalid_request",
+                    "message": "Invalid topics request payload.",
+                },
+            )
+        except Exception:
+            return JSONResponse(
+                status_code=500,
+                content={
+                    "code": "inference_error",
+                    "message": "Internal inference failure.",
+                },
+            )
+
+        # An unavailable provider can include exception text in its reason.
+        if topic_result["status"] == "unavailable":
+            topic_result["reason"] = "The local topic embedding model is unavailable."
+        return JSONResponse(status_code=200, content=topic_result)
 
     return app
 

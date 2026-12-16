@@ -1,15 +1,18 @@
 """Offline Stage 5 checks from a synthetic release to the v1 HTTP result."""
 
 import asyncio
+import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import replace
 from unittest.mock import Mock
 
 import httpx
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from civiclens_nlp import api, artifacts, cli
+from civiclens_nlp import TopicConfig, api, artifacts, cli, discover_topics
 from civiclens_nlp.config import ExperimentConfig, ModelConfig, VectorizerConfig
 from civiclens_nlp.loader import ChecksumMismatchError, load_training_bundle
 from civiclens_nlp.predict import analyze_batch_with_checkpoint
@@ -22,6 +25,7 @@ TOKEN = "synthetic-qa-header-only"
 AUTH = {"X-CivicLens-Token": TOKEN}
 ORIGIN = "chrome-extension://" + "a" * 32
 ROUTE = "/v1/analyze"
+TOPICS_ROUTE = "/v1/topics"
 PRIVATE = "synthetic-canary@example.invalid"
 
 
@@ -260,3 +264,253 @@ def test_integrity_checks_precede_deserialization(config, saved, fault, tmp_path
     with pytest.raises(ChecksumMismatchError):
         api.create_app(config)
     assert load.call_count == 0, "Verify the pinned digest before loading model bytes"
+
+
+class _SyntheticContractEmbedder:
+    """Offline deterministic EmbeddingProvider for cross-component /v1/topics contract checks."""
+
+    _CUES: tuple[tuple[str, ...], ...] = (
+        ("drainage", "flood", "flooding", "baha", "kanal", "canal", "culvert"),
+        ("streetlight", "ilaw", "poste", "lamp", "madilim", "dark", "pundido"),
+    )
+
+    def __init__(self, dim: int = 64) -> None:
+        self.dim = dim
+        self.call_count = 0
+
+    def embed(self, texts: Sequence[str]) -> np.ndarray:
+        self.call_count += 1
+        rows: list[np.ndarray] = []
+        for text in texts:
+            lowered = text.lower()
+            matched = [i for i, cues in enumerate(self._CUES) if any(c in lowered for c in cues)]
+            digest = hashlib.sha256(text.encode("utf-8")).digest()
+            rng = np.random.default_rng(int.from_bytes(digest[:8], "little"))
+            jitter = rng.normal(0.0, 1.0, size=self.dim)
+            jitter /= np.linalg.norm(jitter)
+            if matched:
+                base = np.zeros(self.dim, dtype=np.float64)
+                for idx in matched:
+                    base[idx] += 1.0
+                jitter[: len(self._CUES)] = 0.0
+                vec = base + 0.2 * jitter
+            else:
+                jitter[: len(self._CUES)] = 0.0
+                vec = jitter
+            rows.append(vec / np.linalg.norm(vec))
+        return np.vstack(rows)
+
+
+def _validate_v1_topic_analysis_payload(
+    topics: dict,
+    input_refs: list[str],
+    *,
+    expected_status: str,
+) -> None:
+    """Strict mirror of `analysis-contract.ts` v1 TopicAnalysis invariants."""
+    assert topics["status"] == expected_status
+    assert topics["overlappingAssignments"] is False
+    assert isinstance(topics["items"], list)
+    assert isinstance(topics["unassignedCommentRefs"], list)
+    input_set = set(input_refs)
+
+    if expected_status != "available":
+        assert topics["items"] == []
+        assert isinstance(topics.get("reason"), str) and topics["reason"].strip()
+        assert topics["unassignedCommentRefs"] == input_refs
+        return
+
+    assert "reason" not in topics
+    assert len(topics["items"]) >= 1
+    topic_ids: set[str] = set()
+    assigned: list[str] = []
+    for item in topics["items"]:
+        assert isinstance(item["topicId"], str) and item["topicId"].strip()
+        assert item["topicId"] not in topic_ids
+        topic_ids.add(item["topicId"])
+        assert isinstance(item["label"], str) and item["label"].strip()
+        assert isinstance(item["keywords"], list) and len(item["keywords"]) >= 2
+        assert all(isinstance(kw, str) and kw.strip() for kw in item["keywords"])
+        assert isinstance(item["commentRefs"], list) and len(item["commentRefs"]) >= 3
+        assert len(item["commentRefs"]) == len(set(item["commentRefs"]))
+        assigned.extend(item["commentRefs"])
+    unassigned = topics["unassignedCommentRefs"]
+    assert len(assigned) == len(set(assigned))
+    assert len(unassigned) == len(set(unassigned))
+    assert set(assigned).isdisjoint(set(unassigned))
+    assert set(assigned) | set(unassigned) == input_set
+
+
+def _qa_topics_comments() -> list[dict[str, str]]:
+    return [
+        {"commentRef": "d1", "text": f"Please clear the clogged drainage canal near market {PRIVATE}."},
+        {"commentRef": "d2", "text": "Sana ma-repair ang baradong kanal dahil bumabaha tuwing ulan."},
+        {"commentRef": "d3", "text": "Kindly unclog the storm culvert drainage along Mabini highway."},
+        {"commentRef": "d4", "text": "Paki-clear po ang drainage canal sa kanto, malalim ang baha."},
+        {"commentRef": "d5", "text": "Please dredge the flooded drainage canal beside the school gate."},
+        {"commentRef": "s1", "text": "Please repair the broken streetlight bulb along Bonifacio road."},
+        {"commentRef": "s2", "text": "Sana mag-install ng bagong streetlight lamp sa footbridge dahil madilim."},
+        {"commentRef": "s3", "text": "Kindly replace the pundido streetlight ilaw sa poste near terminal."},
+        {"commentRef": "s4", "text": "Paki-ayos po ang sirang streetlight sa kanto, sobrang dark sa gabi."},
+        {"commentRef": "s5", "text": "Please restore the broken streetlight along zone two alley."},
+        {"commentRef": "o1", "text": "Kindly repaint the faded chess tables inside the heritage museum."},
+    ]
+
+
+def test_topics_endpoint_contract_disabled_and_enabled_and_analyze_unchanged(
+    config, saved, payload
+):
+    comments = _qa_topics_comments()
+    refs = [c["commentRef"] for c in comments]
+    topics_req = {
+        "schemaVersion": 1,
+        "postRef": "https://www.facebook.com/qa/posts/1",
+        "actionableComments": comments,
+    }
+
+    # 1. Default config keeps topics disabled and /v1/analyze 100% unchanged.
+    checkpoint = artifacts.load_checkpoint(saved.directory)
+    expected_analyze = analyze_batch_with_checkpoint(payload, checkpoint)
+    with TestClient(api.create_app(config)) as client:
+        meta = client.get("/metadata")
+        assert meta.json()["topics"] == {"enabled": False, "providerVersion": None}
+        assert_private(meta, saved)
+
+        resp_disabled = client.post(TOPICS_ROUTE, headers=AUTH, json=topics_req)
+        assert resp_disabled.status_code == 200
+        assert_private(resp_disabled, saved)
+        _validate_v1_topic_analysis_payload(
+            resp_disabled.json(), refs, expected_status="unavailable"
+        )
+        assert resp_disabled.json()["reason"] == "Topic modeling is not enabled on this service."
+
+    # 2. Opt-in enabled with synthetic embedder: available + insufficient_input + /v1/analyze invariant.
+    embedder = _SyntheticContractEmbedder()
+    enabled_cfg = replace(config, enable_topics=True)
+    with TestClient(api.create_app(enabled_cfg, topic_embedder=embedder)) as client:
+        meta_on = client.get("/metadata")
+        assert meta_on.json()["topics"] == {
+            "enabled": True,
+            "providerVersion": "civiclens-topics-0.1.0",
+        }
+        assert_private(meta_on, saved)
+
+        # /v1/analyze output remains strictly identical when topics are enabled.
+        analyze_resp = client.post(ROUTE, headers=AUTH, json=payload)
+        assert analyze_resp.status_code == 200
+        assert analyze_resp.json() == expected_analyze
+        assert validate_v1_analysis_result(analyze_resp.json(), payload) is None
+
+        # Insufficient input (< 10 comments) returns honest insufficient_input.
+        short_comments = comments[:3]
+        resp_insuff = client.post(
+            TOPICS_ROUTE,
+            headers=AUTH,
+            json={**topics_req, "actionableComments": short_comments},
+        )
+        assert resp_insuff.status_code == 200
+        assert_private(resp_insuff, saved)
+        _validate_v1_topic_analysis_payload(
+            resp_insuff.json(),
+            [c["commentRef"] for c in short_comments],
+            expected_status="insufficient_input",
+        )
+        assert embedder.call_count == 0
+
+        # Full synthetic batch returns valid available TopicAnalysis matching direct discover_topics().
+        for headers in (AUTH, {"Authorization": f"Bearer {TOKEN}"}):
+            resp_ok = client.post(TOPICS_ROUTE, headers=headers, json=topics_req)
+            assert resp_ok.status_code == 200
+            assert_private(resp_ok, saved)
+            body = resp_ok.json()
+            _validate_v1_topic_analysis_payload(body, refs, expected_status="available")
+            assert body == discover_topics(
+                [(c["commentRef"], c["text"]) for c in comments],
+                config=TopicConfig(),
+                embedder=_SyntheticContractEmbedder(),
+            )
+
+
+def test_topics_security_auth_limits_validation_and_sanitized_errors(
+    config, saved, tmp_path, monkeypatch, caplog
+):
+    missing_embed_dir = tmp_path / "qa_private_embed_dir"
+    enabled_cfg = replace(
+        config,
+        enable_topics=True,
+        embedding_model_dir=missing_embed_dir,
+        max_body_bytes=4096,
+        max_comments=12,
+        max_comment_chars=120,
+    )
+
+    # Auth precedes parsing and limits on /v1/topics.
+    with TestClient(api.create_app(replace(enabled_cfg, max_body_bytes=1))) as client:
+        for headers in (
+            {},
+            {"X-CivicLens-Token": "short"},
+            {"Authorization": "Bearer invalid"},
+            {**AUTH, "Authorization": "Bearer conflicting"},
+        ):
+            resp = client.post(TOPICS_ROUTE, headers=headers, content=PRIVATE)
+            assert resp.status_code == 401
+            assert resp.headers["www-authenticate"] == "Bearer"
+            assert_private(resp, saved)
+
+    with TestClient(api.create_app(enabled_cfg)) as client:
+        # Malformed payloads (duplicate ref, blank ref, non-v1 version, nested postRef) -> 422, zero echo.
+        for bad in (
+            {"schemaVersion": 2, "postRef": "p1", "actionableComments": []},
+            {"schemaVersion": 1, "postRef": {"text": PRIVATE}, "actionableComments": []},
+            {"schemaVersion": 1, "postRef": "p1", "actionableComments": [{"commentRef": " ", "text": PRIVATE}]},
+            {
+                "schemaVersion": 1,
+                "postRef": "p1",
+                "actionableComments": [
+                    {"commentRef": PRIVATE, "text": "One"},
+                    {"commentRef": PRIVATE, "text": "Two"},
+                ],
+            },
+        ):
+            resp_422 = client.post(TOPICS_ROUTE, headers=AUTH, json=bad)
+            assert resp_422.status_code == 422
+            assert set(resp_422.json()) == {"code", "message"}
+            assert_private(resp_422, saved)
+            assert str(missing_embed_dir) not in resp_422.text
+
+        # Missing offline model dir degrades cleanly without leaking path.
+        resp_unavail = client.post(
+            TOPICS_ROUTE,
+            headers=AUTH,
+            json={
+                "schemaVersion": 1,
+                "postRef": "https://www.facebook.com/qa/posts/1",
+                "actionableComments": _qa_topics_comments(),
+            },
+        )
+        assert resp_unavail.status_code == 200
+        assert resp_unavail.json()["status"] == "unavailable"
+        assert_private(resp_unavail, saved)
+        assert str(missing_embed_dir) not in resp_unavail.text
+
+        # Unexpected internal exception returns sanitized 500 without leaking path, token, or PII.
+        error = RuntimeError(f"{saved.directory} {missing_embed_dir} {TOKEN} {PRIVATE}")
+        monkeypatch.setattr(api, "discover_topics", Mock(side_effect=error))
+        resp_500 = client.post(
+            TOPICS_ROUTE,
+            headers=AUTH,
+            json={
+                "schemaVersion": 1,
+                "postRef": "https://www.facebook.com/qa/posts/1",
+                "actionableComments": [{"commentRef": "c1", "text": PRIVATE}],
+            },
+        )
+        assert resp_500.status_code == 500
+        assert resp_500.json() == {"code": "inference_error", "message": "Internal inference failure."}
+        assert_private(resp_500, saved)
+        assert str(missing_embed_dir) not in resp_500.text
+
+    assert all(
+        value not in caplog.text
+        for value in (TOKEN, PRIVATE, str(saved.directory), str(missing_embed_dir))
+    )

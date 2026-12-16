@@ -14,7 +14,7 @@ function makeSyntheticArtifact(): BrowserModelArtifact {
     schemaVersion: 1,
     modelId: 'EXP-10',
     providerVersion: 'civiclens-browser-exp10',
-    normalizationVersion: 'v1.0',
+    normalizationVersion: 'civiclens-v2-parity-1',
     modelSha256: 'a'.repeat(64),
     decisionThreshold: 0.335,
     confidenceCalibrated: true,
@@ -121,6 +121,64 @@ test('BrowserAnalysisProvider reconciles counts, excludes replies by default, an
   assert.equal(withReplies.counts.excludedByScope, 0);
   assert.equal(withReplies.counts.actionable, 2);
   assert.equal(withReplies.counts.other, 1);
+});
+
+test('packaged model rejects missing, modified and mismatched assets and retries the same 12 comments', async t => {
+  const request: AnalysisRequest = {
+    schemaVersion: 1,
+    batch: makeBatch(Array.from({ length: 12 }, (_, i) => ({
+      commentRef: 'c' + (i + 1), parentRef: null, kind: 'top_level', text: 'Please fix the streetlight.',
+    }))),
+    scope: { includeRepliesInAnalysis: false },
+  };
+  // Simulate Vite's production digest with synthetic bytes only.
+  const { createHash } = await import('node:crypto');
+  const globals = globalThis as typeof globalThis & { __CIVICLENS_MODEL_SHA256__?: string };
+  const pin = (body: string) => {
+    globals.__CIVICLENS_MODEL_SHA256__ = createHash('sha256').update(body).digest('hex');
+  };
+  t.after(() => { delete globals.__CIVICLENS_MODEL_SHA256__; });
+  const artifact = {
+    ...makeSyntheticArtifact(),
+    providerVersion: 'civiclens-nlp-0.1.0-EXP-10',
+    modelSha256: '3832f5c2409e3ab860bf5f6c8e0ad32dd3aea1ff6d96095e01890f1361274378',
+  };
+  let body = '';
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => new Response(body, { status: body ? 200 : 404 }));
+  const provider = new BrowserAnalysisProvider();
+  const checkUnavailable = async (message: RegExp) => {
+    const result = await provider.analyze(request);
+    assert.equal(validateAnalysisResult(result, request), null);
+    assert.equal(result.status, 'unavailable');
+    assert.match(result.issue?.message ?? '', message);
+    assert.deepEqual(result.classifications, []);
+    assert.equal(result.counts.unprocessed, 12);
+    assert.equal(result.counts.actionableRate, null);
+  };
+  await checkUnavailable(/could not be loaded/);
+  body = JSON.stringify(artifact);
+  pin(body + ' ');
+  await checkUnavailable(/failed verification/);
+  for (const bad of [
+    '{', JSON.stringify(makeSyntheticArtifact()),
+    JSON.stringify({ ...artifact, decisionThreshold: 0.5 }),
+    JSON.stringify({ ...artifact, confidenceCalibrated: false }),
+    JSON.stringify({ ...artifact, word: { ...artifact.word, coef: [] } }),
+  ]) {
+    body = bad;
+    pin(body);
+    await checkUnavailable(/failed verification/);
+  }
+  body = JSON.stringify(artifact);
+  pin(body);
+  const recovered = await provider.analyze(request);
+  assert.equal(validateAnalysisResult(recovered, request), null);
+  assert.equal(recovered.status, 'complete');
+  assert.equal(recovered.counts.analyzed, 12);
+  assert.equal(recovered.capabilities.confidenceCalibrated, true);
+  const calls = fetchMock.mock.callCount();
+  await provider.analyze(request);
+  assert.equal(fetchMock.mock.callCount(), calls);
 });
 
 test('BrowserAnalysisProvider honors AbortSignal and fails closed when model artifact is unavailable', async () => {

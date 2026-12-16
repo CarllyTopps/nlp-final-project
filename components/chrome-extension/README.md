@@ -35,7 +35,9 @@ npm run typecheck
 npm run build:app
 ```
 
-`build-app.mjs` copies the external model JSON into the gitignored output at `dist-app/exp10-model.json`. In clean checkouts or CI where `CIVICLENS_BROWSER_MODEL_PATH` is not present, `npm run build:app` still succeeds (unit tests inject synthetic browser models directly), and live classification fails closed as unavailable until rebuilt with `exp10-model.json`.
+`npm run build:app` requires a readable file outside the checkout. The build verifies the SHA-256 of the exported JSON bytes against the digest pinned in [build-app.mjs](build-app.mjs). Reformatting the JSON changes that digest. If verification fails, check the export and the configured path before rebuilding.
+
+The build assembles the extension and the verified bytes in a temporary directory before replacing `dist-app`. Missing inputs, a digest mismatch or a bundling error leave the existing package in place. Only the production package includes `exp10-model.json`. Keep that package and the external export out of Git.
 
 ### Install and use in Chrome (zero terminal required for end users)
 
@@ -76,13 +78,18 @@ From any completed result in the side panel, click **Open in full view** to open
 
 ### Offline application checks
 
+From `components/chrome-extension` with dependencies installed, use the following commands. These checks require no external model.
+
 ```powershell
+npm run test:build
 npx playwright install chromium
 npm run test:app
 npm test
 ```
 
-The native test suite (`npm run test:app`) builds `dist-app`, verifies `BrowserAnalysisProvider` and normalization parity with synthetic browser model fixtures, and drives the bundled panel page as an extension tab in disposable Chromium using offline local fixtures (never clicking controls in a live target). The final command independently builds and tests the legacy harness. Exercise toolbar behavior and the optional permission prompt separately in installed Chrome.
+- `npm run test:build` checks packaging in disposable projects with synthetic inputs, including failure recovery and separation of the two output directories.
+- `npm run test:app` runs `npm run build:test-app` and then the native tests. The test build ignores `CIVICLENS_BROWSER_MODEL_PATH`, writes only to `dist-test-app` after staging, and enables synthetic model routing. The browser tests copy this model-free package into disposable Chromium profiles. Run `npm run build:test-app` first when launching an individual browser test directly. Never install or distribute the test package.
+- `npm test` independently builds and tests the legacy harness. Exercise toolbar behavior and the optional permission prompt separately in installed Chrome.
 
 ## Collector test harness
 

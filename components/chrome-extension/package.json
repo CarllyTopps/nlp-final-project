@@ -8,7 +8,9 @@
   "scripts": {
     "build": "node build.mjs",
     "build:app": "node build-app.mjs",
-    "test:app": "npm run build:app && node --test tests/native*.test.ts",
+    "build:test-app": "node build-app.mjs --test",
+    "test:build": "node --test tests/build-isolation.test.mjs",
+    "test:app": "npm run build:test-app && node --test tests/native*.test.ts",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test tests/harness.test.ts"
   },

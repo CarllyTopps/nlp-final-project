@@ -87,7 +87,7 @@ test('Stage 7 E2E: zero-setup in-browser inference, missing-model 404 retry, ful
 
     try {
       const extDir = join(root, 'extension');
-      await cp('dist-app', extDir, { recursive: true });
+      await cp('dist-test-app', extDir, { recursive: true });
       // Remove any locally bundled weights so CI and local runs both verify intercepted synthetic artifacts.
       await rm(join(extDir, 'exp10-model.json'), { force: true });
 
@@ -134,7 +134,7 @@ test('Stage 7 E2E: zero-setup in-browser inference, missing-model 404 retry, ful
           return route.fulfill({
             status: 200,
             contentType: 'application/json',
-            body: JSON.stringify(syntheticModel),
+            body: JSON.stringify(modelFetchCount === 2 ? { ...syntheticModel, confidenceCalibrated: false } : syntheticModel),
           });
         });
 
@@ -186,11 +186,20 @@ test('Stage 7 E2E: zero-setup in-browser inference, missing-model 404 retry, ful
         assert.equal(await panel.getByLabel('Analysis statistics').count(), 0);
         await panel.getByLabel('Ready to analyze').waitFor();
 
-        // 2. Retry once synthetic model is available -> Overview shows actionable suggestions
+        await panel.getByText(/built-in model could not be loaded/i).waitFor();
+        await panel.getByRole('tab', { name: /Comments/ }).click();
+        await panel.getByText('Showing 3 of 3 comments').waitFor();
+        assert.doesNotMatch(await panel.locator('#comment-c1').innerText(), /% confidence/);
+        await panel.getByRole('tab', { name: 'Overview' }).click();
+
+        // Reject an uncalibrated replacement before accepting a valid retry.
         modelAvailable = true;
-        await btn(/^(?:Run|Retry) analysis$/).click();
+        await btn('Retry analysis').click();
+        await panel.getByText(/built-in model failed verification/i).waitFor();
+        assert.equal(await panel.getByLabel('Analysis statistics').count(), 0);
+        await btn('Retry analysis').click();
         await panel.getByLabel('Analysis statistics').waitFor();
-        assert.equal(modelFetchCount, 2);
+        assert.equal(modelFetchCount, 3);
         const overviewCard = await panel.getByLabel('Analysis statistics').innerText();
         assert.match(overviewCard, /Actionable suggestions/);
         assert.match(overviewCard, /50\.0%/);
@@ -246,7 +255,7 @@ test('Stage 7 E2E: zero-setup in-browser inference, missing-model 404 retry, ful
         );
         assert.ok(fullBarHeight >= 8, `Expected styled breakdown bar height >= 8px in full view, got ${fullBarHeight}`);
         // Full view reused cached session analysis without re-fetching the model or touching external URLs.
-        assert.equal(modelFetchCount, 2);
+        assert.equal(modelFetchCount, 3);
 
         // 5. URL, console, pageerror, network, and storage privacy audit
         const sensitiveValues = [

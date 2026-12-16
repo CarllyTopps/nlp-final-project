@@ -39,6 +39,8 @@ def synthetic_request(size: int, replies: bool, wide: bool = False) -> dict:
 
 
 def main(checkpoint_dir: Path) -> None:
+    # Direct UI test invocation bypasses npm's test:app build step.
+    subprocess.run(["node", "build-app.mjs", "--test"], cwd=EXTENSION, check=True, timeout=90)
     checkpoint = load_checkpoint(checkpoint_dir, verify_sha256=True, expected_sha256=SHA256)
     requests = [synthetic_request(5, False), synthetic_request(5, True),
                 synthetic_request(2000, False), synthetic_request(400, True, wide=True)]

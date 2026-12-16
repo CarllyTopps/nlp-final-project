@@ -167,8 +167,7 @@ function charWbCounts(preprocessed: string, sec: CompiledSection): Map<number, n
     if (!w) continue;
     const chars = Array.from(' ' + w + ' ');
     const n = chars.length;
-    for (let k = sec.minN; k <= sec.maxN; k++) {
-      if (n < k) continue;
+    for (let k = sec.minN; k <= Math.min(sec.maxN, n); k++) {
       for (let i = 0; i <= n - k; i++) {
         const gram = chars.slice(i, i + k).join('');
         const idx = sec.index.get(gram);
@@ -219,15 +218,67 @@ export class CompiledBrowserModel {
 
 export type BrowserModelLoader = () => Promise<BrowserModelArtifact>;
 
+declare const __CIVICLENS_TEST_BUILD__: boolean;
+declare const __CIVICLENS_MODEL_SHA256__: string;
+
+class InvalidModel extends Error {}
+
+function validSection(section: BrowserTfidfSection, analyzer: string): boolean {
+  const { terms, idf, coef, ngramRange } = section;
+  return section.analyzer === analyzer && typeof section.sublinearTf === 'boolean'
+    && Number.isFinite(section.weight)
+    && Array.isArray(ngramRange) && ngramRange.length === 2 && ngramRange.every(Number.isSafeInteger)
+    && ngramRange[0] >= 1 && ngramRange[0] <= ngramRange[1]
+    && (analyzer === 'word' ? ngramRange[0] === 1 && ngramRange[1] <= 2 : ngramRange[0] <= 3)
+    && Array.isArray(terms) && terms.length > 0 && terms.every(t => typeof t === 'string' && t.length > 0)
+    && new Set(terms).size === terms.length
+    && Array.isArray(idf) && idf.length === terms.length && idf.every(v => Number.isFinite(v) && v > 0)
+    && Array.isArray(coef) && coef.length === terms.length && coef.every(Number.isFinite);
+}
+
+function compileArtifact(artifact: BrowserModelArtifact): CompiledBrowserModel {
+  try {
+    if (artifact.schemaVersion !== 1 || artifact.modelId !== 'EXP-10'
+        || artifact.decisionThreshold !== 0.335 || artifact.confidenceCalibrated !== true
+        || artifact.normalizationVersion !== 'civiclens-v2-parity-1'
+        || typeof artifact.providerVersion !== 'string' || !artifact.providerVersion.trim()
+        || !/^[a-f0-9]{64}$/.test(artifact.modelSha256)
+        || !Number.isFinite(artifact.intercept) || artifact.calibrator.method !== 'sigmoid'
+        || !Number.isFinite(artifact.calibrator.a) || !Number.isFinite(artifact.calibrator.b)
+        || !validSection(artifact.word, 'word') || !validSection(artifact.charWb, 'char_wb')) {
+      throw new InvalidModel();
+    }
+    return new CompiledBrowserModel(artifact);
+  } catch {
+    throw new InvalidModel();
+  }
+}
+
 async function defaultExtensionModelLoader(): Promise<BrowserModelArtifact> {
   const url = typeof chrome !== 'undefined' && chrome.runtime?.getURL
     ? chrome.runtime.getURL('exp10-model.json')
     : './exp10-model.json';
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error('Built-in analysis model file is missing. Rebuild the extension with exp10-model.json.');
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Model unavailable');
+  const bytes = await res.arrayBuffer();
+  try {
+    const testBuild = typeof __CIVICLENS_TEST_BUILD__ !== 'undefined' && __CIVICLENS_TEST_BUILD__ === true;
+    if (!testBuild) {
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      const hex = Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
+      if (typeof __CIVICLENS_MODEL_SHA256__ !== 'string' || hex !== __CIVICLENS_MODEL_SHA256__) {
+        throw new InvalidModel();
+      }
+    }
+    const artifact: BrowserModelArtifact = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (!testBuild && (artifact.providerVersion !== 'civiclens-nlp-0.1.0-EXP-10'
+        || artifact.modelSha256 !== '3832f5c2409e3ab860bf5f6c8e0ad32dd3aea1ff6d96095e01890f1361274378')) {
+      throw new InvalidModel();
+    }
+    return artifact;
+  } catch {
+    throw new InvalidModel();
   }
-  return await res.json() as BrowserModelArtifact;
 }
 
 export class BrowserAnalysisProvider implements AnalysisProvider {
@@ -242,7 +293,7 @@ export class BrowserAnalysisProvider implements AnalysisProvider {
   private async getModel(): Promise<CompiledBrowserModel> {
     if (!this.compiledPromise) {
       this.compiledPromise = this.loader()
-        .then(artifact => new CompiledBrowserModel(artifact))
+        .then(compileArtifact)
         .catch(err => {
           this.compiledPromise = null;
           throw err;
@@ -277,10 +328,13 @@ export class BrowserAnalysisProvider implements AnalysisProvider {
     let model: CompiledBrowserModel;
     try {
       model = await this.getModel();
-    } catch {
+    } catch (error) {
+      if (signal?.aborted) throw new DOMException('Analysis cancelled.', 'AbortError');
       return unavailableAnalysis(
         request,
-        'Built-in analysis model could not be loaded. Reinstall or rebuild the extension.',
+        error instanceof InvalidModel
+          ? 'The built-in model failed verification. You can still read Comments. Install the complete CivicLens package before trying again.'
+          : 'The built-in model could not be loaded. You can still read Comments. Retry analysis or reinstall the complete CivicLens package.',
       );
     }
     if (signal?.aborted) {

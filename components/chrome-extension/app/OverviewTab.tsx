@@ -59,7 +59,7 @@ export function OverviewTab({
             </div>
           </div>
 
-          {(analysis.status === 'failed' || (analysis.status === 'unavailable' && analysis.issue?.message?.startsWith('Built-in'))) && (
+          {onRetryAnalysis && (
             <p className={styles.inlineNotice} role="status">
               <XCircle size={14} aria-hidden="true" />
               <span>{analysis.issue?.message ?? 'Analysis could not complete. Please try again.'}</span>
@@ -81,10 +81,10 @@ export function OverviewTab({
               <button
                 type="button"
                 className={styles.primaryBtn}
-                onClick={analysis.status === 'failed' && onRetryAnalysis ? onRetryAnalysis : onRunLiveAnalysis}
+                onClick={onRetryAnalysis ?? onRunLiveAnalysis}
               >
                 <Play size={16} aria-hidden="true" />
-                {analysis.status === 'failed' ? 'Retry analysis' : 'Run analysis'}
+                {onRetryAnalysis ? 'Retry analysis' : 'Run analysis'}
               </button>
             </div>
           ) : (

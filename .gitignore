@@ -8,3 +8,5 @@ __pycache__/
 *.py[cod]
 .ipynb_checkpoints/
 node_modules/
+/components/chrome-extension/dist-test-app/
+/components/chrome-extension/.package-*/

@@ -37,7 +37,7 @@ test('native MV3 collection from only a URL, with no browser actions on the targ
   const temp = await mkdtemp(join(tmpdir(), 'civiclens-native-'));
   try {
     const extension = join(temp, 'extension');
-    await cp('dist-app', extension, { recursive: true });
+    await cp('dist-test-app', extension, { recursive: true });
     const path = join(extension, 'manifest.json');
     const manifest = JSON.parse(await readFile(path, 'utf8'));
     assert.deepEqual(manifest.optional_host_permissions, [...host.origins, 'http://127.0.0.1/*']);

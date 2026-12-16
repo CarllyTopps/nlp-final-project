@@ -49,7 +49,7 @@ test('Full-page view shares session without recollecting, shows Full View, and h
   const temp = await mkdtemp(join(tmpdir(), 'civiclens-fullview-'));
   try {
     const extension = join(temp, 'extension');
-    await cp('dist-app', extension, { recursive: true });
+    await cp('dist-test-app', extension, { recursive: true });
     const manifestPath = join(extension, 'manifest.json');
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
     manifest.host_permissions = manifest.optional_host_permissions;

@@ -85,9 +85,7 @@ test('In-browser analysis UI flow covers Run analysis, confidence badges, scope 
     const root = await mkdtemp(join(tmpdir(), 'civiclens-browser-ui-'));
     try {
       const extPath = join(root, 'extension');
-      await cp('dist-app', extPath, { recursive: true });
-      // Remove any locally bundled model weights so this test proves CI route interception works without weights on disk.
-      await rm(join(extPath, 'exp10-model.json'), { force: true });
+      await cp('dist-test-app', extPath, { recursive: true });
 
       const manifestPath = join(extPath, 'manifest.json');
       const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));

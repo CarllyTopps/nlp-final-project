@@ -56,7 +56,11 @@ jobs:
         working-directory: components/facebook-collector
         run: npm test
 
-      - name: Build and test the native MV3 app
+      - name: Verify MV3 packaging isolation with disposable fixtures
+        working-directory: components/chrome-extension
+        run: npm run test:build
+
+      - name: Build and test the isolated native MV3 app
         working-directory: components/chrome-extension
         run: npm run test:app
 

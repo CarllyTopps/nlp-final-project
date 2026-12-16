@@ -560,7 +560,7 @@ function App() {
                   setLabelFilter('actionable');
                   switchTab('comments', true);
                 }}
-                onRetryAnalysis={activeRun.result.coverage.collected > 0 ? runLiveAnalysis : undefined}
+                onRetryAnalysis={liveReconciled && liveReconciled.status !== 'complete' ? runLiveAnalysis : undefined}
                 onAnalyzeAnother={() => void command('clear')}
               />
             )}

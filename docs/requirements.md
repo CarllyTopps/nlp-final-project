@@ -1,10 +1,10 @@
 # CivicLens — Citizen Feedback Intelligence
 
-**Status:** Extension plan approved for staged development. The roadmap distinguishes Phase 1 from the final MVP. Research definitions, deployment and source-specific permission remain separate decisions.
+**Status:** The accepted extension includes collection, in-browser classification, Overview and Comments. The product goals below also cover future work, including topic exploration. Research definitions, deployment and source-specific permission remain separate decisions.
 
 ## Confirmed product direction
 
-CivicLens is a Chrome extension for Philippine government personnel reviewing Filipino-English Facebook comments. It helps staff identify actionable citizen suggestions and requests, group related concerns, and review comments that support those findings. Results support human review and are not a determination of what an agency should do.
+CivicLens is a Chrome extension for Philippine government personnel reviewing Filipino-English Facebook comments. It helps staff identify actionable citizen suggestions and requests and review the original comments. Grouping related concerns remains a research goal. Results support human review and are not a determination of what an agency should do.
 
 | ID | Confirmed requirement |
 | --- | --- |
@@ -20,13 +20,13 @@ The initial operating scenario is a staff member reviewing feedback on one post,
 
 ## Approved extension scope and proposed research behavior
 
-**One authorized Facebook post per run.** Support optional reply collection and preserve relationships. Analysis defaults to top-level only. Configure reply analysis independently once the research protocol permits it. Direct links may ship first for testing. The final MVP includes verified share resolution. Public visibility and an authenticated session alone do not authorize automation. See the [navigation decision](decisions/0007-extension-navigation.md).
+**One authorized Facebook post per run.** Support optional reply collection and preserve relationships. Analysis defaults to top-level only. Users can opt into reply analysis separately when replies were collected. Direct links may ship first for testing. The final MVP includes verified share resolution. Public visibility and an authenticated session alone do not authorize automation. See the [navigation decision](decisions/0007-extension-navigation.md).
 
 ### Primary user flow
 
 1. Open the Chrome side panel, paste a supported Facebook post URL, and select **Analyze**. A later **Use this tab** action could fill in the same field for confirmation.
-2. See a post reference and progress through collection, classification, and topic analysis. Display available Page name, date, or post preview only when permitted. Keep the original post link available for verification.
-3. Review the overview and collection limits. Open **Comments** to check individual labels and **Topics** to inspect grouped suggestions and supporting comments. Keep classifications available when topic analysis is skipped or fails.
+2. Review collection progress and coverage. Select **Run analysis** to classify eligible comments locally.
+3. Use **Overview** for counts and **Comments** for individual classifications and confidence scores. The full-page view shares the same session. Topics below are proposed features and remain hidden.
 4. Start a new analysis or clear the current session. Make any loss of the previous result clear before replacing it. Persistent history requires a separate decision.
 
 ### Navigation and interaction
@@ -40,7 +40,7 @@ The initial operating scenario is a staff member reviewing feedback on one post,
 | **Analysis history** | Review the current result within the session. | Persistent history with clear retention and deletion |
 | **Settings** | Surface any necessary controls in context. | Language preferences, account and workspace configuration |
 
-The compact side panel is the proposed MVP. An optional full-page extension view can support detailed review if the team approves it for the pilot or a later release. See the [interface specification](interface.md) for the prototype review, information hierarchy, collapsed states, responsiveness, and handoff between views.
+The compact side panel is the default view. Choose **Open in full view** for detailed review without collecting the post again. See the [interface specification](interface.md) for the prototype review, information hierarchy, collapsed states, responsiveness, and handoff between views.
 
 ## Proposed analysis behavior
 
@@ -101,9 +101,9 @@ Bookmarks, analysis history, and report export are valuable once staff need to r
 | Decision | What the team needs to settle |
 | --- | --- |
 | Pilot target and permission | Managed Test Page, cooperating agency, or unrelated Pages with Meta approval. Which post formats and comment types qualify? |
-| MVP and UI | Side panel and three primary views approved in stages. Full page, current-tab input, bookmarking and exports are deferred. Confirm languages and accessibility targets. |
-| Access and runtime | Chrome owns collection. Decide audience, enrollment, inference placement and deployment ownership. |
+| MVP and UI | The side panel and full-page view show Overview and Comments. Current-tab input, bookmarking and exports are deferred. Confirm languages and accessibility targets. |
+| Access and runtime | Chrome handles collection and in-browser inference. Decide pilot audience, enrollment and deployment ownership. |
 | Data handling | Approve fields, redaction, storage location, retention, deletion, export, and whether any live data may be reused for research. |
-| Classification quality | Approve labeling boundaries, independent review, acceptance metrics and thresholds, uncertainty policy, and treatment of unsupported languages. |
+| Classification quality | [EXP-10 is frozen](decisions/0008-final-nlp-model-selection.md). Define pilot acceptance criteria, uncertainty policy and treatment of unsupported languages. |
 | Topic quality | Approve eligibility thresholds, grouping method, topic assignment rules, example selection, and quality review criteria. |
 | Operational limits | Approve collection cap, latency and timeout targets, browser support, retry rules, and how partial results should be shown. |

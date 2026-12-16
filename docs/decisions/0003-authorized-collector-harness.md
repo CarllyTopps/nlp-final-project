@@ -1,6 +1,6 @@
 # ADR 0003 — Authorized collector test harness
 
-**Status** Approved and implemented for collector validation. Synthetic extension verification is complete. An authorized live smoke remains pending. [ADR 0002](0002-runtime-placement.md) still governs the open model and analysis runtime decisions.
+**Status** Approved and implemented for collector validation. Synthetic extension verification is complete. An authorized live smoke remains pending. [ADR 0002](0002-runtime-placement.md) records the production analysis runtime.
 
 ## Evidence
 

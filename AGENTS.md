@@ -11,9 +11,10 @@ These rules govern both Research (RES) and Development (DEV) across all branches
 ## Team coordination and write access
 
 - RES-00 coordinates literature discovery and synthesis, methodology, manuscript work, citation verification and independent research audits. DEV-00 coordinates technical planning, authorized collection, software, NLP, integration, testing and deployment. Exchange findings in both directions when evidence or decisions affect the other team.
+- **Orchestrator-first & parallel delegation (DEV-00 default):** DEV-00 acts as the project orchestrator, not the default implementer of component work. Decompose multi-component work into disjoint, single-writer grants across DEV-01 through DEV-06 and execute independent workstreams in parallel waves whenever dependencies allow. DEV-00 edits files directly only for governance, task-register, decision-record, release coordination, or trivial (≤5-line) QA review fixes unless explicitly directed otherwise by the project owner.
 - Verify the assigned worktree, branch, HEAD and pending changes before acting. Use the other team's worktree only for authorized read access. Never change its files, index, branch or worktree state. Preserve all other writers' staged and unstaged work.
 - Each lead maintains its team's task register. Record a unique task ID, dependencies, scope, permitted paths and operations, writer, reviewer and acceptance criteria. Assign exactly one writer per path across both teams. Without an active grant, review only. For shared files, both leads agree on one editor and checkout before edits.
-- Prefer verified native T3 communication and delegation. Provide context and limits in each assignment. Use approved persistent records when messaging is unavailable. Record findings, decisions, unresolved issues and handoffs. Confirm receipt separately from completion and review the deliverable before acceptance.
+- Prefer verified native T3 communication and delegation. Every delegation brief must explicitly propagate governing rules (`AGENTS.md`, `docs/governance.md`, `docs/security.md`), branch/checkout identity, permitted write paths, frozen-model/privacy limits, acceptance criteria, and commit/push boundaries so freshly spawned agents inherit full governance consistently. Use approved persistent records when messaging is unavailable. Record findings, decisions, unresolved issues and handoffs. Confirm receipt separately from completion and review the deliverable before acceptance.
 
 ## Research integrity and data protection
 
@@ -37,6 +38,7 @@ These rules govern both Research (RES) and Development (DEV) across all branches
 - Update affected contracts, component docs, and tests together when a boundary changes. Record durable architectural choices in the [decision log](docs/decisions/README.md).
 - Treat draft designs as proposals. Escalate conflicts with approved specs and record unresolved decisions before implementing behavior that depends on them.
 - Keep code, tests and documentation consistent. Protect the approved boundaries for data collection, inference and display.
+- **UI feature gating and live browser honesty:** Never expose unimplemented, placeholder, or unvalidated features (such as Topics before validation) in the production extension UI. Never claim background collection or live browser behavior works until verified in an actual browser environment.
 
 ## CI and testing
 

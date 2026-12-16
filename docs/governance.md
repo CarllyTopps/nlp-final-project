@@ -41,6 +41,22 @@ The [root instructions](../AGENTS.md) govern both teams. This guide assigns resp
 
 Use the permanent role assigned to the task. Verify the recipient and available tools before delegating. If an assigned model is unavailable, report the limitation and obtain owner approval before substituting. Preserve earlier conversations and transfer relevant context explicitly. Keep private routing and provider details out of the repository.
 
+### Standard Wave Execution & Delegation Protocol (DEV)
+
+1. **Non-duplication pre-check:** Before dispatching tasks, DEV-00 checks `git log`, `git status`, and the task register so completed work is never duplicated and no two active grants overlap on any path.
+2. **Wave execution model:**
+   - **Wave 0 (Governance / Planning):** DEV-00 registers tasks, dependencies, and disjoint single-writer grants.
+   - **Wave 1 (Parallel Implementation):** Independent component specialists (DEV-01, DEV-02, DEV-03, DEV-04) execute concurrently on strictly non-overlapping paths.
+   - **Wave 2 (Cross-Component Integration):** DEV-04 and DEV-05 integrate contract/API boundaries once Wave 1 deliverables are accepted.
+   - **Wave 3 (Independent QA Gate):** DEV-06 performs mandatory read-only regression, security/privacy, frozen-model integrity, and usability verification before DEV-00 commits, pushes to the working branch, and verifies CI.
+3. **Mandatory Delegation Brief Checklist:** Because delegated child agents start fresh without parent conversation history, every DEV-00 brief must explicitly include:
+   - Assigned role, task ID, branch, and checkout path.
+   - Governing documents to follow (`AGENTS.md`, `docs/governance.md`, `docs/security.md`, and any required project skill).
+   - Exact single-writer permitted paths (with all unlisted paths strictly read-only).
+   - Frozen-model, dataset, and privacy constraints (zero secrets, zero private paths/IDs, zero unapproved model edits).
+   - Concrete acceptance criteria, required local verification commands, and explicit no-commit/no-push boundary (unless granted).
+   - Live-browser evidence rule: distinguish offline/Playwright verification from actual Chrome live-site verification.
+
 Research sends methodology constraints, evidence gaps and approved changes to Development. Development sends verified implementation details, dataset revisions, split and run identifiers, measured results and limitations to Research. Use only permitted summaries. An agreement claim must identify which judgments and sample support it. A demonstration cannot establish model performance.
 
 Use this template in the approved communication channel or private coordination record. Include source versions and mark unknown or pending fields explicitly. If messaging fails, retain the handoff and leave receipt pending until the recipient responds.
